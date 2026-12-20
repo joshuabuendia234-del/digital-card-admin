@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DIGITAL CARD — Panel Maestro</title>
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+  <!-- Pantalla de Acceso Maestro -->
+  <main id="login-view" class="login-screen">
+    <section class="card login-box">
+      <img id="login-logo" class="brand-logo" alt="Logotipo DIGITAL CARD" hidden>
+      <div>
+        <h1 class="gold-title">DIGITAL CARD</h1>
+        <p style="color:#a3a3ad; margin-top:0.5rem;">
+          Panel Maestro de Administración — Infraestructura Cloudflare Edge (D1 / R2)
+        </p>
+      </div>
+      <p style="font-size:0.86rem; color:#d4d4d8;">
+        El primer correo de Google que inicie sesión en este panel quedará registrado en D1 como el único Administrador Maestro autorizado.
+      </p>
+      <a class="btn btn-gold" href="/auth/google/start">Iniciar sesión con Google (Admin Maestro)</a>
+    </section>
+  </main>
+
+  <!-- Panel Maestro Autenticado -->
+  <div id="admin-app" hidden>
+    <header class="brand-header">
+      <div class="brand-identity">
+        <img id="header-logo" class="brand-logo" alt="Logotipo DIGITAL CARD" hidden>
+        <div>
+          <div class="gold-title">DIGITAL CARD</div>
+          <small id="admin-email-badge" style="color:#a3a3ad;"></small>
+        </div>
+      </div>
+      <div class="row-wrap">
+        <button id="btn-open-generator" class="btn btn-gold" type="button">+ Generar nueva tarjeta</button>
+        <a id="btn-sso-campaigns" class="btn" href="https://red.waltermediastudio.com" target="_blank" rel="noopener">Mis Campañas (SSO)</a>
+        <a class="btn btn-danger" href="/auth/logout">Cerrar sesión</a>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Marcador Global de Ingresos / Visitas -->
+      <section class="card">
+        <div class="row-wrap" style="justify-content:space-between; margin-bottom:0.75rem;">
+          <h2 class="card-title" style="margin:0;">Marcador Global de Visitas e Interacciones</h2>
+          <button id="btn-refresh-all" class="btn btn-sm" type="button">Actualizar cifras</button>
+        </div>
+        <div id="global-scoreboard" class="scoreboard-grid"></div>
+      </section>
+
+      <!-- Controles Globales Permanentes (Fuera de las 6 Pestañas) -->
+      <section class="global-controls-grid">
+        <!-- 1. Conexión Cloudflare D1 / R2 -->
+        <article class="card">
+          <h3 class="card-title">1. Conexión Cloudflare (D1 / R2)</h3>
+          <p style="font-size:0.85rem; color:#a3a3ad; margin-bottom:0.8rem;">
+            Autoinicialización idempotente de tablas e índices en <code>env.digital</code> y prefijos en <code>env.card</code> sin sobrescribir datos.
+          </p>
+          <div class="row-wrap">
+            <button id="btn-cf-init" class="btn btn-gold" type="button">Conexión Cloudflare (D1 / R2)</button>
+            <button id="btn-run-cron" class="btn btn-sm" type="button">Ejecutar Cron Manual</button>
+          </div>
+          <small id="cf-init-status" style="display:block; margin-top:0.6rem; color:#86efac;"></small>
+        </article>
+
+        <!-- 2. Logotipo Oficial DIGITAL CARD & Banner de Respaldo R2 -->
+        <article class="card">
+          <h3 class="card-title">2. Logotipo Oficial y Banner Respaldo R2</h3>
+          <div class="row-wrap" style="margin-bottom:0.6rem;">
+            <label class="btn btn-sm">
+              Subir Logo (&lt;1 MB)
+              <input id="input-official-logo" type="file" accept="image/webp,image/jpeg,image/png" hidden>
+            </label>
+            <button id="btn-delete-official-logo" class="btn btn-danger btn-sm" type="button">Eliminar Logo</button>
+          </div>
+          <div class="row-wrap">
+            <label class="btn btn-sm">
+              Banner Respaldo 800×200
+              <input id="input-fallback-banner" type="file" accept="image/webp,image/jpeg,image/png" hidden>
+            </label>
+            <button id="btn-delete-fallback-banner" class="btn btn-danger btn-sm" type="button">Eliminar Banner</button>
+          </div>
+          <img id="preview-fallback-banner" class="banner-preview" alt="Banner de respaldo" style="margin-top:0.6rem;" hidden>
+        </article>
+
+        <!-- 3. Redes Sociales y WhatsApp Global de la Plataforma -->
+        <article class="card">
+          <h3 class="card-title">3. Redes Sociales y WhatsApp Global</h3>
+          <form id="form-global-socials" class="form-grid">
+            <label class="field">WhatsApp Oficial (E.164 sin +)<input name="whatsapp" type="text" placeholder="525512345678"></label>
+            <label class="field">Facebook<input name="facebook" type="url" placeholder="https://facebook.com/..."></label>
+            <label class="field">Instagram<input name="instagram" type="url" placeholder="https://instagram.com/..."></label>
+            <label class="field">TikTok<input name="tiktok" type="url" placeholder="https://tiktok.com/@..."></label>
+            <label class="field">YouTube<input name="youtube" type="url" placeholder="https://youtube.com/@..."></label>
+            <label class="field">X (Twitter)<input name="x" type="url" placeholder="https://x.com/..."></label>
+            <label class="field">LinkedIn<input name="linkedin" type="url" placeholder="https://linkedin.com/in/..."></label>
+            <div style="display:flex; align-items:flex-end;">
+              <button class="btn btn-gold" type="submit">Guardar Redes</button>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <!-- Barra de 6 Pestañas Operativas + Gobernanza/Pasarelas -->
+      <section class="card">
+        <nav class="tabs-nav" aria-label="Pestañas del Panel Maestro">
+          <button class="tab-btn active" data-tab="virtual" type="button">1. Tarjetas Virtuales</button>
+          <button class="tab-btn" data-tab="nfc" type="button">2. Tarjeta NFC</button>
+          <button class="tab-btn" data-tab="llavero" type="button">3. Llavero</button>
+          <button class="tab-btn" data-tab="web" type="button">4. Páginas Web</button>
+          <button class="tab-btn" data-tab="bundle_2x1" type="button">5. 2x1 / Paquete Integral</button>
+          <button class="tab-btn" data-tab="anuncios" type="button">6. Anuncios (800×200)</button>
+          <button class="tab-btn" data-tab="gobernanza" type="button">Gobernanza, Pasarelas y Legales</button>
+        </nav>
+
+        <div id="tab-content" style="margin-top:1rem;"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Dinámico (Generador Tarjetas Propias / Cortesías / Backups / Confirmaciones) -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="row-wrap" style="justify-content:space-between;">
+        <h3 id="modal-title" class="card-title" style="margin:0;"></h3>
+        <button id="modal-close" class="btn btn-sm" type="button">Cerrar ×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/js/utils.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

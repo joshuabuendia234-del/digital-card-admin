@@ -1,0 +1,20 @@
+{
+  "name": "digital-card-admin",
+  "version": "2.0.0",
+  "private": true,
+  "description": "DIGITAL CARD - Panel Maestro de Administración (6 Pestañas, Flota NFC, Llaveros, Pasarelas y Cron) en Cloudflare Workers",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8789",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 execute digital --local --file=./migrations/0001_unified_schema.sql",
+    "db:migrate:remote": "wrangler d1 execute digital --remote --file=./migrations/0001_unified_schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250408.0",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.10.0"
+  }
+}
