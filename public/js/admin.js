@@ -154,16 +154,50 @@
       toast("Banner de respaldo eliminado.");
     });
 
+    const renderWaState = (waNumber) => {
+      const inp = document.getElementById("input-admin-whatsapp");
+      const btn = document.getElementById("btn-submit-admin-wa");
+      const bar = document.getElementById("admin-whatsapp-saved-bar");
+      const st = document.getElementById("admin-whatsapp-status");
+      if (waNumber) {
+        inp.value = waNumber;
+        inp.readOnly = true;
+        btn.textContent = "Guardado ✓";
+        st.textContent = `WhatsApp activo: +${waNumber}`;
+        bar.hidden = false;
+      } else {
+        inp.value = "";
+        inp.readOnly = false;
+        btn.textContent = "Subir";
+        st.textContent = "";
+        bar.hidden = true;
+      }
+    };
+    window.__renderAdminWaState = renderWaState;
+
+    document.getElementById("btn-change-admin-wa").addEventListener("click", () => {
+      const inp = document.getElementById("input-admin-whatsapp");
+      const btn = document.getElementById("btn-submit-admin-wa");
+      inp.readOnly = false;
+      btn.textContent = "Subir cambio";
+      inp.focus();
+      inp.select();
+    });
+
+    document.getElementById("btn-delete-admin-wa").addEventListener("click", async () => {
+      await api("/api/admin/settings/whatsapp", { method: "PUT", json: { whatsapp: "" } });
+      renderWaState("");
+      toast("Número de WhatsApp eliminado.");
+    });
+
     document.getElementById("form-admin-whatsapp").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const val = document.getElementById("input-admin-whatsapp").value;
       const res = await api("/api/admin/settings/whatsapp", { method: "PUT", json: { whatsapp: val } });
-      const st = document.getElementById("admin-whatsapp-status");
+      renderWaState(res.whatsapp || "");
       if (res.whatsapp) {
-        st.textContent = `Número activo para contacto WhatsApp: +${res.whatsapp}`;
         toast(`Celular WhatsApp guardado (+${res.whatsapp}).`);
       } else {
-        st.textContent = "Sin número guardado (botón WhatsApp oculto para clientes).";
         toast("Número de WhatsApp borrado.");
       }
     });
@@ -193,14 +227,9 @@
       fbImg.hidden = true;
     }
 
-    const waInput = document.getElementById("input-admin-whatsapp");
-    const waStatus = document.getElementById("admin-whatsapp-status");
     const savedWa = data.socials?.whatsapp || "";
-    if (waInput) waInput.value = savedWa;
-    if (waStatus) {
-      waStatus.textContent = savedWa
-        ? `Número activo para contacto WhatsApp: +${savedWa}`
-        : "Sin número guardado aún (escribe tu celular con lada y pulsa Subir).";
+    if (typeof window.__renderAdminWaState === "function") {
+      window.__renderAdminWaState(savedWa);
     }
 
     const socialForm = document.getElementById("form-global-socials");

@@ -94,9 +94,13 @@
           </p>
           <form id="form-admin-whatsapp" class="row-wrap">
             <input id="input-admin-whatsapp" name="whatsapp" type="tel" placeholder="Ej. 525512345678" style="flex:1; min-width:190px;">
-            <button class="btn btn-gold" type="submit">Subir</button>
+            <button id="btn-submit-admin-wa" class="btn btn-gold" type="submit">Subir</button>
           </form>
-          <small id="admin-whatsapp-status" style="display:block; margin-top:0.55rem; color:#86efac;"></small>
+          <div id="admin-whatsapp-saved-bar" class="row-wrap" style="margin-top:0.65rem;" hidden>
+            <small id="admin-whatsapp-status" style="color:#86efac; font-weight:600;"></small>
+            <button id="btn-change-admin-wa" class="btn btn-sm" type="button">Cambiar número</button>
+            <button id="btn-delete-admin-wa" class="btn btn-danger btn-sm" type="button">Eliminar</button>
+          </div>
         </article>
 
         <!-- 4. Redes Sociales Oficiales de la Plataforma -->
