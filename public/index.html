@@ -86,14 +86,23 @@
           <img id="preview-fallback-banner" class="banner-preview" alt="Banner de respaldo" style="margin-top:0.6rem;" hidden>
         </article>
 
-        <!-- 3. Celular de WhatsApp Oficial y Redes Sociales -->
+        <!-- 3. Celular de Contacto WhatsApp (Clientes <-> Administrador) -->
         <article class="card">
-          <h3 class="card-title">3. Celular de WhatsApp (para que te escriban) y Redes</h3>
-          <p style="font-size:0.82rem; color:#d4d4d8; margin-bottom:0.6rem;">
-            Escribe aquí tu número de celular con lada (ej. <code>525512345678</code>) y pulsa <strong>Guardar</strong> para activar el botón de WhatsApp hacia ti. Si lo dejas vacío, permanece oculto.
+          <h3 class="card-title">3. Celular de Contacto WhatsApp (Clientes → Tú)</h3>
+          <p style="font-size:0.84rem; color:#d4d4d8; margin-bottom:0.7rem;">
+            Ingresa tu número de celular con lada (ej. <code>525512345678</code>) y haz clic en <strong>Subir</strong> para que tus clientes puedan enviarte mensajes por WhatsApp.
           </p>
+          <form id="form-admin-whatsapp" class="row-wrap">
+            <input id="input-admin-whatsapp" name="whatsapp" type="tel" placeholder="Ej. 525512345678" style="flex:1; min-width:190px;">
+            <button class="btn btn-gold" type="submit">Subir</button>
+          </form>
+          <small id="admin-whatsapp-status" style="display:block; margin-top:0.55rem; color:#86efac;"></small>
+        </article>
+
+        <!-- 4. Redes Sociales Oficiales de la Plataforma -->
+        <article class="card">
+          <h3 class="card-title">4. Redes Sociales Oficiales</h3>
           <form id="form-global-socials" class="form-grid">
-            <label class="field" style="grid-column:1/-1;">Número de Celular WhatsApp (con lada, sin + ni espacios)<input name="whatsapp" type="text" placeholder="Ej. 525512345678 (vacío = oculto)"></label>
             <label class="field">Facebook<input name="facebook" type="url" placeholder="https://facebook.com/..."></label>
             <label class="field">Instagram<input name="instagram" type="url" placeholder="https://instagram.com/..."></label>
             <label class="field">TikTok<input name="tiktok" type="url" placeholder="https://tiktok.com/@..."></label>
@@ -101,7 +110,7 @@
             <label class="field">X (Twitter)<input name="x" type="url" placeholder="https://x.com/..."></label>
             <label class="field">LinkedIn<input name="linkedin" type="url" placeholder="https://linkedin.com/in/..."></label>
             <div style="display:flex; align-items:flex-end;">
-              <button class="btn btn-gold" type="submit">Guardar</button>
+              <button class="btn btn-gold" type="submit">Guardar Redes</button>
             </div>
           </form>
         </article>

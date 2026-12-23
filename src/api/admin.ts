@@ -161,9 +161,30 @@ export async function handleAdminApi(
       return jsonResponse({ ok: true });
     }
 
-    // 4. Configuración global: Redes Sociales / WhatsApp, Tarifas MXN/USD, Pasarelas (PayPal / MP / Stripe) y Legales
+    // 4. Configuración global: Celular WhatsApp exclusivo, Redes Sociales, Tarifas MXN/USD, Pasarelas y Legales
+    if (path === "/api/admin/settings/whatsapp" && method === "PUT") {
+      const body = (await request.json()) as { whatsapp?: string };
+      const prevRow = await env.digital
+        .prepare("SELECT value FROM platform_settings WHERE key = 'platform_socials_json'")
+        .first<{ value: string }>();
+      const current = safeJsonParse<Record<string, string>>(prevRow?.value, {});
+      const cleanWa = normalizeDigits(body.whatsapp || "", 18);
+      const updated = { ...current, whatsapp: cleanWa };
+      await env.digital
+        .prepare(
+          "INSERT INTO platform_settings (key, value, updated_at) VALUES ('platform_socials_json', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        )
+        .bind(JSON.stringify(updated), nowIso())
+        .run();
+      return jsonResponse({ ok: true, whatsapp: cleanWa });
+    }
+
     if (path === "/api/admin/settings/socials" && method === "PUT") {
       const body = (await request.json()) as Record<string, string>;
+      const prevRow = await env.digital
+        .prepare("SELECT value FROM platform_settings WHERE key = 'platform_socials_json'")
+        .first<{ value: string }>();
+      const prev = safeJsonParse<Record<string, string>>(prevRow?.value, {});
       const clean = {
         facebook: sanitizePlainText(body.facebook, 300),
         tiktok: sanitizePlainText(body.tiktok, 300),
@@ -171,7 +192,7 @@ export async function handleAdminApi(
         instagram: sanitizePlainText(body.instagram, 300),
         x: sanitizePlainText(body.x, 300),
         linkedin: sanitizePlainText(body.linkedin, 300),
-        whatsapp: normalizeDigits(body.whatsapp, 18),
+        whatsapp: body.whatsapp !== undefined ? normalizeDigits(body.whatsapp, 18) : prev.whatsapp || "",
       };
       await env.digital
         .prepare(

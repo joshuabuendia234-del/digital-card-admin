@@ -154,12 +154,26 @@
       toast("Banner de respaldo eliminado.");
     });
 
+    document.getElementById("form-admin-whatsapp").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const val = document.getElementById("input-admin-whatsapp").value;
+      const res = await api("/api/admin/settings/whatsapp", { method: "PUT", json: { whatsapp: val } });
+      const st = document.getElementById("admin-whatsapp-status");
+      if (res.whatsapp) {
+        st.textContent = `Número activo para contacto WhatsApp: +${res.whatsapp}`;
+        toast(`Celular WhatsApp guardado (+${res.whatsapp}).`);
+      } else {
+        st.textContent = "Sin número guardado (botón WhatsApp oculto para clientes).";
+        toast("Número de WhatsApp borrado.");
+      }
+    });
+
     document.getElementById("form-global-socials").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
       const payload = Object.fromEntries(fd.entries());
       await api("/api/admin/settings/socials", { method: "PUT", json: payload });
-      toast("Redes sociales y WhatsApp oficial guardados.");
+      toast("Redes sociales oficiales guardadas.");
     });
   }
 
@@ -179,8 +193,18 @@
       fbImg.hidden = true;
     }
 
+    const waInput = document.getElementById("input-admin-whatsapp");
+    const waStatus = document.getElementById("admin-whatsapp-status");
+    const savedWa = data.socials?.whatsapp || "";
+    if (waInput) waInput.value = savedWa;
+    if (waStatus) {
+      waStatus.textContent = savedWa
+        ? `Número activo para contacto WhatsApp: +${savedWa}`
+        : "Sin número guardado aún (escribe tu celular con lada y pulsa Subir).";
+    }
+
     const socialForm = document.getElementById("form-global-socials");
-    for (const key of ["whatsapp", "facebook", "instagram", "tiktok", "youtube", "x", "linkedin"]) {
+    for (const key of ["facebook", "instagram", "tiktok", "youtube", "x", "linkedin"]) {
       if (socialForm.elements[key]) socialForm.elements[key].value = data.socials?.[key] || "";
     }
 
