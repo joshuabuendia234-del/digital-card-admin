@@ -7,7 +7,6 @@ import {
   generateSafeCode,
   isValidHttpUrl,
   jsonResponse,
-  randomToken,
   sanitizePlainText,
   sha256Hex,
 } from "../lib/security";
@@ -16,6 +15,7 @@ import { runDailyMaintenanceCron } from "../cron";
 
 const MAX_IMAGE_BYTES = 1048576; // Estricto < 1 MB
 const ALLOWED_IMAGE_TYPES = new Set(["image/webp", "image/jpeg", "image/png"]);
+const DIRECTORY_BANNER_CATS = new Set(["Música", "Entretenimiento", "Profesionistas y Oficios", "Otro"]);
 
 export async function handleAdminApi(
   request: Request,
@@ -27,7 +27,7 @@ export async function handleAdminApi(
   const method = request.method;
 
   try {
-    // 1. Resumen global + Marcador Global de Ingresos/Visitas
+    // 1. Resumen global + Marcador Global de Visitas (sin NFC / Llaveros)
     if (path === "/api/admin/bootstrap-summary" && method === "GET") {
       const prices = await getPlatformPrices(env.digital);
       const gateways = await getGatewayConfig(env.digital);
@@ -40,35 +40,36 @@ export async function handleAdminApi(
       const settingsMap: Record<string, string> = {};
       for (const r of settingsRows.results || []) settingsMap[r.key] = r.value;
 
-      // Marcador Global: suma acumulada de visitas web + tarjetas + lecturas NFC + llaveros
       const globalMetrics = await env.digital
         .prepare(
           `SELECT
-             COALESCE(SUM(CASE WHEN p.profile_type = 'web' THEN m.visits + m.nfc_taps ELSE 0 END), 0) AS total_web_visits,
-             COALESCE(SUM(CASE WHEN p.profile_type IN ('virtual','nfc','llavero') THEN m.visits + m.nfc_taps ELSE 0 END), 0) AS total_card_visits,
-             COALESCE(SUM(m.nfc_taps), 0) AS total_nfc_taps,
+             COALESCE(SUM(CASE WHEN p.profile_type = 'web' THEN m.visits ELSE 0 END), 0) AS total_web_visits,
+             COALESCE(SUM(CASE WHEN p.profile_type = 'virtual' THEN m.visits ELSE 0 END), 0) AS total_card_visits,
              COALESCE(SUM(m.visits), 0) AS total_link_qr_visits,
              COALESCE(SUM(m.vcard_downloads), 0) AS total_vcards
            FROM profiles p
-           LEFT JOIN profile_metrics m ON m.profile_id = p.id`
+           LEFT JOIN profile_metrics m ON m.profile_id = p.id
+           WHERE p.profile_type IN ('virtual', 'web')`
         )
         .first<Record<string, number>>();
 
       const counts = await env.digital
         .prepare(
           `SELECT
-             (SELECT COUNT(*) FROM profiles WHERE profile_type = 'virtual') AS virtual_count,
-             (SELECT COUNT(*) FROM profiles WHERE profile_type = 'nfc') AS nfc_count,
-             (SELECT COUNT(*) FROM profiles WHERE profile_type = 'web') AS web_count,
+             (SELECT COUNT(*) FROM profiles WHERE profile_type = 'virtual' AND COALESCE(tipo_perfil,'interno') = 'interno') AS virtual_count,
+             (SELECT COUNT(*) FROM profiles WHERE profile_type = 'web' AND COALESCE(tipo_perfil,'interno') = 'interno') AS web_count,
              (SELECT COUNT(DISTINCT bundle_group_id) FROM profiles WHERE bundle_group_id IS NOT NULL) AS bundle_count,
-             (SELECT COUNT(*) FROM nfc_keychains) AS keychains_total,
-             (SELECT COUNT(*) FROM nfc_keychains WHERE status = 'disponible') AS keychains_available,
-             (SELECT COUNT(*) FROM nfc_keychains WHERE status = 'activado') AS keychains_active,
-             (SELECT COALESCE(SUM(CASE WHEN payment_status = 'cobrado_efectivo' THEN price_mxn ELSE 0 END), 0) FROM nfc_keychains) AS keychains_cash_mxn,
+             (SELECT COUNT(*) FROM profiles WHERE COALESCE(tipo_perfil,'interno') = 'externo') AS external_count,
+             (SELECT COUNT(*) FROM profiles WHERE directorio_activo = 1) AS directory_active_count,
              (SELECT COUNT(*) FROM complaints WHERE status = 'open') AS open_complaints,
              (SELECT COUNT(*) FROM ad_requests WHERE status = 'pending') AS pending_ad_requests`
         )
         .first<Record<string, number>>();
+
+      const dirCfg = await env.digital
+        .prepare("SELECT modo_monetizacion FROM directorio_config WHERE id = 1")
+        .first<{ modo_monetizacion: string }>()
+        .catch(() => null);
 
       return jsonResponse({
         admin,
@@ -87,12 +88,12 @@ export async function handleAdminApi(
         demos: safeJsonParse(settingsMap.demos_json, []),
         prices,
         gateways,
+        modo_monetizacion: dirCfg?.modo_monetizacion || "gratuito",
         global_scoreboard: {
           total_combined_visits:
             (globalMetrics?.total_web_visits || 0) + (globalMetrics?.total_card_visits || 0),
           total_web_visits: globalMetrics?.total_web_visits || 0,
           total_card_visits: globalMetrics?.total_card_visits || 0,
-          total_nfc_taps: globalMetrics?.total_nfc_taps || 0,
           total_link_qr_visits: globalMetrics?.total_link_qr_visits || 0,
           total_vcards: globalMetrics?.total_vcards || 0,
         },
@@ -109,11 +110,9 @@ export async function handleAdminApi(
     // 3. Logotipo oficial DIGITAL CARD y banner de respaldo en R2 (env.card)
     if (path === "/api/admin/branding/upload" && method === "POST") {
       const formData = await request.formData();
-      const target = sanitizePlainText(formData.get("target"), 32); // 'official_logo' | 'fallback_banner'
+      const target = sanitizePlainText(formData.get("target"), 32);
       const file = formData.get("file");
-      if (!(file instanceof File)) {
-        return jsonResponse({ error: "Archivo de imagen requerido." }, 400);
-      }
+      if (!(file instanceof File)) return jsonResponse({ error: "Archivo de imagen requerido." }, 400);
       if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
         return jsonResponse({ error: "Solo se permiten imágenes WebP, JPEG o PNG." }, 400);
       }
@@ -131,10 +130,7 @@ export async function handleAdminApi(
       const r2Key = `branding/${target}-${Date.now()}.${ext}`;
 
       await env.card.put(r2Key, file.stream(), {
-        httpMetadata: {
-          contentType: file.type,
-          cacheControl: "public, max-age=31536000, immutable",
-        },
+        httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
       });
 
       await env.digital
@@ -144,10 +140,7 @@ export async function handleAdminApi(
         .bind(settingKey, r2Key, nowIso())
         .run();
 
-      if (prev?.value && prev.value !== r2Key) {
-        await env.card.delete(prev.value);
-      }
-
+      if (prev?.value && prev.value !== r2Key) await env.card.delete(prev.value);
       return jsonResponse({ ok: true, key: r2Key });
     }
 
@@ -158,9 +151,7 @@ export async function handleAdminApi(
         .prepare("SELECT value FROM platform_settings WHERE key = ?")
         .bind(settingKey)
         .first<{ value: string }>();
-      if (prev?.value) {
-        await env.card.delete(prev.value);
-      }
+      if (prev?.value) await env.card.delete(prev.value);
       await env.digital
         .prepare(
           "INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '', ?) ON CONFLICT(key) DO UPDATE SET value = '', updated_at = excluded.updated_at"
@@ -170,7 +161,7 @@ export async function handleAdminApi(
       return jsonResponse({ ok: true });
     }
 
-    // 4. Configuración global: Redes Sociales, Tarifas MXN/USD, Pasarelas, FAQ/Demos/Legales
+    // 4. Configuración global: Redes Sociales / WhatsApp, Tarifas MXN/USD, Pasarelas (PayPal / MP / Stripe) y Legales
     if (path === "/api/admin/settings/socials" && method === "PUT") {
       const body = (await request.json()) as Record<string, string>;
       const clean = {
@@ -197,10 +188,6 @@ export async function handleAdminApi(
       const updated = {
         virtual_mxn: Math.max(0, Number(body.virtual_mxn ?? current.virtual_mxn)),
         virtual_usd: Math.max(0, Number(body.virtual_usd ?? current.virtual_usd)),
-        nfc_mxn: Math.max(0, Number(body.nfc_mxn ?? current.nfc_mxn)),
-        nfc_usd: Math.max(0, Number(body.nfc_usd ?? current.nfc_usd)),
-        llavero_mxn: Math.max(0, Number(body.llavero_mxn ?? current.llavero_mxn)),
-        llavero_usd: Math.max(0, Number(body.llavero_usd ?? current.llavero_usd)),
         web_mxn: Math.max(0, Number(body.web_mxn ?? current.web_mxn)),
         web_usd: Math.max(0, Number(body.web_usd ?? current.web_usd)),
         bundle_2x1_mxn: Math.max(0, Number(body.bundle_2x1_mxn ?? current.bundle_2x1_mxn)),
@@ -221,14 +208,21 @@ export async function handleAdminApi(
     if (path === "/api/admin/settings/gateways" && method === "PUT") {
       const body = (await request.json()) as Record<string, unknown>;
       const current = await getGatewayConfig(env.digital);
+      const mpLink = sanitizePlainText(body.mercadopago_link ?? current.mercadopago_link ?? "", 400);
+      const stLink = sanitizePlainText(body.stripe_link ?? current.stripe_link ?? "", 400);
+      if (mpLink && !isValidHttpUrl(mpLink)) return jsonResponse({ error: "URL de Mercado Pago inválida." }, 400);
+      if (stLink && !isValidHttpUrl(stLink)) return jsonResponse({ error: "URL de Stripe inválida." }, 400);
+
       const updated = {
         paypal_active: Boolean(body.paypal_active ?? current.paypal_active),
         paypal_me_handle: sanitizePlainText(body.paypal_me_handle ?? current.paypal_me_handle, 100),
         paypal_business_email: sanitizePlainText(body.paypal_business_email ?? current.paypal_business_email, 150),
         paypal_currency_note: sanitizePlainText(body.paypal_currency_note ?? current.paypal_currency_note, 600),
         mercadopago_enabled: Boolean(body.mercadopago_enabled ?? current.mercadopago_enabled),
+        mercadopago_link: mpLink,
         mercadopago_status: Boolean(body.mercadopago_enabled) ? "active" : "future_ready",
         stripe_enabled: Boolean(body.stripe_enabled ?? current.stripe_enabled),
+        stripe_link: stLink,
         stripe_status: Boolean(body.stripe_enabled) ? "active" : "future_ready",
       };
       await env.digital
@@ -274,7 +268,7 @@ export async function handleAdminApi(
       return jsonResponse({ ok: true });
     }
 
-    // 5. Generador Administrativo: (1) Tarjetas propias ilimitadas sin NIP
+    // 5. Generador Administrativo: (1) Tarjetas propias ilimitadas sin NIP (solo Tarjeta Virtual, Web y 2x1 — enlaces y QR)
     if (path === "/api/admin/generate/own" && method === "POST") {
       const body = (await request.json()) as {
         email: string;
@@ -289,7 +283,8 @@ export async function handleAdminApi(
       const email = sanitizePlainText(body.email, 160).toLowerCase();
       const legalName = sanitizePlainText(body.legal_full_name, 160);
       const alias = sanitizePlainText(body.public_alias, 160);
-      const modality = body.modality;
+      const modality: Modality =
+        body.modality === "web" || body.modality === "bundle_2x1_virtual" ? body.modality : "virtual";
       const days = Math.max(1, Math.min(3650, Number(body.custom_days || 365)));
 
       if (!email || !email.includes("@") || !legalName) {
@@ -300,10 +295,10 @@ export async function handleAdminApi(
       const cc = normalizeDigits(body.phone_country_code || "52", 4) || "52";
       const phone = normalizeDigits(body.phone_number || "", 15);
 
-      let user = await env.digital
-        .prepare("SELECT id, vencimiento_web, vencimiento_tarjeta, vencimiento_nfc FROM users WHERE email = ?")
+      const user = await env.digital
+        .prepare("SELECT id, vencimiento_web, vencimiento_tarjeta FROM users WHERE email = ?")
         .bind(email)
-        .first<{ id: string; vencimiento_web: string | null; vencimiento_tarjeta: string | null; vencimiento_nfc: string | null }>();
+        .first<{ id: string; vencimiento_web: string | null; vencimiento_tarjeta: string | null }>();
 
       let userId: string;
       if (!user) {
@@ -319,11 +314,11 @@ export async function handleAdminApi(
         userId = user.id;
       }
 
-      const createdProfiles: Array<{ id: string; type: string; slug: string; public_url: string; nfc_url: string }> = [];
+      const createdProfiles: Array<{ id: string; type: string; slug: string; public_url: string; qr_url: string }> = [];
       const baseSlugName = alias || legalName;
 
       const createSingleProfile = async (
-        profileType: "virtual" | "nfc" | "web",
+        profileType: "virtual" | "web",
         expIso: string,
         bundleGroupId: string | null,
         synced: number
@@ -332,8 +327,8 @@ export async function handleAdminApi(
         const slug = await generateUniqueSlug(env.digital, profileType === "web" ? `${baseSlugName}-web` : baseSlugName);
         await env.digital
           .prepare(
-            `INSERT INTO profiles (id, user_id, profile_type, bundle_group_id, slug, theme, status, public_alias, phone_country_code, phone_number, whatsapp_country_code, whatsapp_number, synced_from_web, expires_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'corporativo', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO profiles (id, user_id, profile_type, bundle_group_id, slug, theme, status, public_alias, phone_country_code, phone_number, whatsapp_country_code, whatsapp_number, tipo_perfil, categoria, synced_from_web, expires_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'corporativo', 'active', ?, ?, ?, ?, ?, 'interno', 'Otro', ?, ?, ?, ?)`
           )
           .bind(pid, userId, profileType, bundleGroupId, slug, alias || null, cc, phone, cc, phone, synced, expIso, now, now)
           .run();
@@ -341,75 +336,61 @@ export async function handleAdminApi(
           .prepare("INSERT OR IGNORE INTO profile_metrics (profile_id, updated_at) VALUES (?, ?)")
           .bind(pid, now)
           .run();
+        const pubUrl = `${env.PUBLIC_SITE_URL}/${slug}`;
         createdProfiles.push({
           id: pid,
           type: profileType,
           slug,
-          public_url: `${env.PUBLIC_SITE_URL}/${slug}`,
-          nfc_url: `${env.PUBLIC_SITE_URL}/${slug}?origen=nfc`,
+          public_url: pubUrl,
+          qr_url: `/api/admin/qr?url=${encodeURIComponent(pubUrl)}`,
         });
       };
 
-      if (modality === "bundle_2x1_virtual" || modality === "bundle_2x1_nfc") {
+      if (modality === "bundle_2x1_virtual") {
         const bundleId = crypto.randomUUID();
-        const cardType = modality === "bundle_2x1_nfc" ? "nfc" : "virtual";
         const expWeb = addDaysIso(user?.vencimiento_web, days);
-        // Paquete Integral 2x1: Página Web 365 días + Tarjeta (Virtual o NFC) 395 días (365 + 30 regalo)
-        const expCard = addDaysIso(
-          cardType === "nfc" ? user?.vencimiento_nfc : user?.vencimiento_tarjeta,
-          days + 30
-        );
+        // Paquete Integral 2x1: Página Web 365 días + Tarjeta Virtual 395 días (365 + 30 regalo)
+        const expCard = addDaysIso(user?.vencimiento_tarjeta, days + 30);
         await createSingleProfile("web", expWeb, bundleId, 0);
-        await createSingleProfile(cardType, expCard, bundleId, 1);
+        await createSingleProfile("virtual", expCard, bundleId, 1);
 
-        if (cardType === "nfc") {
-          await env.digital
-            .prepare("UPDATE users SET vencimiento_web = ?, vencimiento_nfc = ?, account_plan = ?, status = 'active', updated_at = ? WHERE id = ?")
-            .bind(expWeb, expCard, modality, now, userId)
-            .run();
-        } else {
-          await env.digital
-            .prepare("UPDATE users SET vencimiento_web = ?, vencimiento_tarjeta = ?, account_plan = ?, status = 'active', updated_at = ? WHERE id = ?")
-            .bind(expWeb, expCard, modality, now, userId)
-            .run();
-        }
+        await env.digital
+          .prepare("UPDATE users SET vencimiento_web = ?, vencimiento_tarjeta = ?, account_plan = ?, status = 'active', updated_at = ? WHERE id = ?")
+          .bind(expWeb, expCard, modality, now, userId)
+          .run();
       } else {
-        const pType: "virtual" | "nfc" | "web" =
-          modality === "web" ? "web" : modality === "nfc" ? "nfc" : "virtual";
-        const exp = addDaysIso(
-          pType === "web" ? user?.vencimiento_web : pType === "nfc" ? user?.vencimiento_nfc : user?.vencimiento_tarjeta,
-          days
-        );
+        const pType: "virtual" | "web" = modality === "web" ? "web" : "virtual";
+        const exp = addDaysIso(pType === "web" ? user?.vencimiento_web : user?.vencimiento_tarjeta, days);
         await createSingleProfile(pType, exp, null, 0);
-        const col = pType === "web" ? "vencimiento_web" : pType === "nfc" ? "vencimiento_nfc" : "vencimiento_tarjeta";
+        const col = pType === "web" ? "vencimiento_web" : "vencimiento_tarjeta";
         await env.digital
           .prepare(`UPDATE users SET ${col} = ?, account_plan = ?, status = 'active', updated_at = ? WHERE id = ?`)
           .bind(exp, modality, now, userId)
           .run();
       }
 
-      logStructured("info", "Admin created own card(s) without NIP", { email, modality, count: createdProfiles.length });
+      logStructured("info", "Admin created own profile(s) without NIP", { email, modality, count: createdProfiles.length });
       return jsonResponse({ ok: true, profiles: createdProfiles });
     }
 
-    // 6. Generador Administrativo: (2) Tarjetas gratuitas (Cortesía fija 30 días sin NIP + QR)
+    // 6. Generador Administrativo: (2) Cortesías / Prueba Gratuita de 40 DÍAS sin NIP + QR
     if (path === "/api/admin/generate/courtesy" && method === "POST") {
       const body = (await request.json()) as { label?: string; max_uses?: number | null };
-      const code = generateSafeCode("CORT", 8);
+      const code = generateSafeCode("CORT40", 8);
       const now = nowIso();
       await env.digital
         .prepare(
           `INSERT INTO courtesy_invites (code, label, days_valid, status, max_uses, uses_count, created_by_email, created_at)
-           VALUES (?, ?, 30, 'active', ?, 0, ?, ?)`
+           VALUES (?, ?, 40, 'active', ?, 0, ?, ?)`
         )
-        .bind(code, sanitizePlainText(body.label || "Cortesía 30 días 2x1", 120), body.max_uses ?? null, admin.email, now)
+        .bind(code, sanitizePlainText(body.label || "Prueba Gratuita 40 días (2x1 / Virtual / Web)", 120), body.max_uses ?? null, admin.email, now)
         .run();
 
       const inviteUrl = `${env.CLIENT_PANEL_URL}/cortesia/${code}`;
       return jsonResponse({
         ok: true,
         code,
-        days_valid: 30,
+        days_valid: 40,
         invite_url: inviteUrl,
         qr_endpoint: `/api/admin/qr?url=${encodeURIComponent(inviteUrl)}`,
       });
@@ -422,26 +403,24 @@ export async function handleAdminApi(
       return jsonResponse({ items: rows.results || [] });
     }
 
-    // 7. Listado de clientes/perfiles por pestaña + Informe Individual de Métricas
+    // 7. Listado de perfiles internos por pestaña (Virtual, Web, 2x1)
     if (path === "/api/admin/profiles" && method === "GET") {
       const tab = url.searchParams.get("tab") || "all";
-      let whereClause = "1 = 1";
-      if (tab === "virtual") whereClause = "p.profile_type = 'virtual'";
-      else if (tab === "nfc") whereClause = "p.profile_type = 'nfc'";
-      else if (tab === "web") whereClause = "p.profile_type = 'web'";
-      else if (tab === "bundle_2x1") whereClause = "p.bundle_group_id IS NOT NULL";
-      else if (tab === "llavero") whereClause = "p.profile_type = 'llavero'";
+      let whereClause = "COALESCE(p.tipo_perfil,'interno') = 'interno' AND p.profile_type IN ('virtual','web')";
+      if (tab === "virtual") whereClause += " AND p.profile_type = 'virtual'";
+      else if (tab === "web") whereClause += " AND p.profile_type = 'web'";
+      else if (tab === "bundle_2x1") whereClause += " AND p.bundle_group_id IS NOT NULL";
 
       const rows = await env.digital
         .prepare(
           `SELECT
-             p.id, p.user_id, p.profile_type, p.bundle_group_id, p.slug, p.keychain_token, p.theme, p.status,
-             p.public_alias, p.profession_or_category, p.directory_category, p.state_name, p.municipality_name,
-             p.reviews_enabled, p.is_courtesy, p.expires_at, p.created_at, p.updated_at,
+             p.id, p.user_id, p.profile_type, p.bundle_group_id, p.slug, p.theme, p.status,
+             p.public_alias, p.profession_or_category, p.categoria, p.subcategoria, p.especialidad,
+             p.estado_origen, p.municipio, p.reviews_enabled, p.directorio_activo, p.destacado, p.vigencia_directorio,
+             p.is_courtesy, p.expires_at, p.created_at, p.updated_at,
              u.email, u.legal_full_name, u.phone_country_code, u.phone_number, u.strikes_count, u.status AS user_status,
-             u.vencimiento_web, u.vencimiento_tarjeta, u.vencimiento_nfc, u.vencimiento_llavero,
+             u.vencimiento_web, u.vencimiento_tarjeta,
              COALESCE(m.visits, 0) AS visits_link_qr,
-             COALESCE(m.nfc_taps, 0) AS nfc_taps,
              COALESCE(m.vcard_downloads, 0) AS vcard_downloads,
              COALESCE(m.whatsapp_clicks, 0) AS whatsapp_clicks,
              (SELECT COUNT(*) FROM soft_delete_backups b WHERE b.profile_id = p.id) AS soft_delete_count
@@ -456,16 +435,11 @@ export async function handleAdminApi(
 
       const enriched = (rows.results || []).map((row) => {
         const slug = String(row.slug || "");
-        const publicUrl =
-          row.profile_type === "llavero" && row.keychain_token
-            ? `${env.PUBLIC_SITE_URL}/llavero/${row.keychain_token}`
-            : `${env.PUBLIC_SITE_URL}/${slug}`;
-        const nfcUrl = `${publicUrl}?origen=nfc`;
+        const publicUrl = `${env.PUBLIC_SITE_URL}/${slug}`;
         return {
           ...row,
           public_url: publicUrl,
-          nfc_url: nfcUrl,
-          total_visits: Number(row.visits_link_qr || 0) + Number(row.nfc_taps || 0),
+          total_visits: Number(row.visits_link_qr || 0),
         };
       });
 
@@ -478,7 +452,7 @@ export async function handleAdminApi(
       const profileId = profileActionMatch[1];
       const body = (await request.json()) as { action: string; days?: number; reason?: string };
       const profile = await env.digital
-        .prepare("SELECT p.*, u.email, u.phone_country_code, u.phone_number, u.device_hash FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.id = ?")
+        .prepare("SELECT p.*, u.email, u.phone_country_code, u.phone_number FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = ?")
         .bind(profileId)
         .first<Record<string, string | null>>();
 
@@ -487,19 +461,10 @@ export async function handleAdminApi(
 
       if (body.action === "pause") {
         await env.digital.prepare("UPDATE profiles SET status = 'paused', updated_at = ? WHERE id = ?").bind(now, profileId).run();
-        if (profile.keychain_token) {
-          await env.digital.prepare("UPDATE nfc_keychains SET status = 'en_pausa', updated_at = ? WHERE token = ?").bind(now, profile.keychain_token).run();
-        }
       } else if (body.action === "activate") {
         await env.digital.prepare("UPDATE profiles SET status = 'active', updated_at = ? WHERE id = ?").bind(now, profileId).run();
-        if (profile.keychain_token) {
-          await env.digital.prepare("UPDATE nfc_keychains SET status = 'activado', updated_at = ? WHERE token = ?").bind(now, profile.keychain_token).run();
-        }
       } else if (body.action === "suspend") {
         await env.digital.prepare("UPDATE profiles SET status = 'suspended', updated_at = ? WHERE id = ?").bind(now, profileId).run();
-        if (profile.keychain_token) {
-          await env.digital.prepare("UPDATE nfc_keychains SET status = 'suspendido', updated_at = ? WHERE token = ?").bind(now, profile.keychain_token).run();
-        }
       } else if (body.action === "extend") {
         const extraDays = Math.max(1, Math.min(3650, Number(body.days || 365)));
         const newExp = addDaysIso(profile.expires_at, extraDays);
@@ -507,14 +472,7 @@ export async function handleAdminApi(
           .prepare("UPDATE profiles SET status = 'active', expires_at = ?, is_courtesy = 0, updated_at = ? WHERE id = ?")
           .bind(newExp, now, profileId)
           .run();
-        if (profile.keychain_token) {
-          await env.digital
-            .prepare("UPDATE nfc_keychains SET status = 'activado', vencimiento_llavero = ?, updated_at = ? WHERE token = ?")
-            .bind(newExp, now, profile.keychain_token)
-            .run();
-        }
       } else if (body.action === "delete") {
-        // Bloqueo SHA-256 irreversible de 120 días conforme a LFPDPPP tras baja definitiva
         const blockedUntil = addDaysIso(now, 120);
         if (profile.email) {
           const emailHash = await sha256Hex(profile.email.toLowerCase());
@@ -556,7 +514,7 @@ export async function handleAdminApi(
       });
     }
 
-    // 10. Generador manual de NIPs (Virtual, NFC, Web, 2x1, Renovación Llavero)
+    // 10. Generador manual de NIPs (solo Virtual, Web y 2x1 — sin NFC ni Llavero)
     if (path === "/api/admin/nips" && method === "GET") {
       const modality = url.searchParams.get("modality");
       const query = modality
@@ -574,17 +532,16 @@ export async function handleAdminApi(
         payment_gateway?: string;
       };
       const qty = Math.max(1, Math.min(50, Number(body.quantity || 1)));
+      const modality: Modality =
+        body.modality === "web" || body.modality === "bundle_2x1_virtual" ? body.modality : "virtual";
       const prices = await getPlatformPrices(env.digital);
-      const priceInfo = resolvePriceForModality(prices, body.modality);
+      const priceInfo = resolvePriceForModality(prices, modality);
       const prefixMap: Record<string, string> = {
         virtual: "VIR",
-        nfc: "NFC",
         web: "WEB",
-        bundle_2x1_virtual: "2X1V",
-        bundle_2x1_nfc: "2X1N",
-        llavero_renewal: "LLAV",
+        bundle_2x1_virtual: "2X1",
       };
-      const prefix = prefixMap[body.modality] || "DC";
+      const prefix = prefixMap[modality] || "DC";
       const now = nowIso();
       const created: string[] = [];
 
@@ -597,7 +554,7 @@ export async function handleAdminApi(
           )
           .bind(
             code,
-            body.modality,
+            modality,
             priceInfo.mxn,
             priceInfo.usd,
             sanitizePlainText(body.payment_gateway || "paypal", 30),
@@ -620,110 +577,235 @@ export async function handleAdminApi(
       return jsonResponse({ ok: true });
     }
 
-    // 11. PESTAÑA LLAVERO: Generador de enlaces pregrabados, contabilidad efectivo y controles
-    if (path === "/api/admin/keychains" && method === "GET") {
-      const rows = await env.digital
-        .prepare(
-          `SELECT k.*, p.slug, p.public_alias, u.email AS owner_email, u.legal_full_name, u.phone_country_code, u.phone_number,
-                  COALESCE(m.nfc_taps, k.nfc_taps) AS total_nfc_taps, COALESCE(m.visits, 0) AS link_visits
-           FROM nfc_keychains k
-           LEFT JOIN profiles p ON p.id = k.profile_id
-           LEFT JOIN users u ON u.id = k.claimed_by_user_id
-           LEFT JOIN profile_metrics m ON m.profile_id = k.profile_id
-           ORDER BY k.created_at DESC
-           LIMIT 300`
-        )
-        .all<Record<string, unknown>>();
-
-      const items = (rows.results || []).map((k) => ({
-        ...k,
-        nfc_url: `${env.PUBLIC_SITE_URL}/llavero/${k.token}?origen=nfc`,
-      }));
-
-      const accounting = await env.digital
-        .prepare(
-          `SELECT
-             COUNT(*) AS total,
-             SUM(CASE WHEN status = 'disponible' THEN 1 ELSE 0 END) AS disponibles,
-             SUM(CASE WHEN status = 'activado' THEN 1 ELSE 0 END) AS activados,
-             SUM(CASE WHEN payment_status = 'cobrado_efectivo' THEN 1 ELSE 0 END) AS cobrados_efectivo_count,
-             COALESCE(SUM(CASE WHEN payment_status = 'cobrado_efectivo' THEN price_mxn ELSE 0 END), 0) AS total_efectivo_mxn,
-             COALESCE(SUM(CASE WHEN payment_status = 'cobrado_paypal' THEN price_usd ELSE 0 END), 0) AS total_paypal_usd
-           FROM nfc_keychains`
-        )
-        .first();
-
-      return jsonResponse({ items, accounting });
-    }
-
-    if (path === "/api/admin/keychains/generate" && method === "POST") {
-      const body = (await request.json()) as { quantity?: number; batch_label?: string };
-      const qty = Math.max(1, Math.min(100, Number(body.quantity || 1)));
-      const prices = await getPlatformPrices(env.digital);
-      const batch = sanitizePlainText(body.batch_label || `Lote-${nowIso().slice(0, 10)}`, 80);
-      const now = nowIso();
-      const generated: Array<{ token: string; nfc_url: string }> = [];
-
-      for (let i = 0; i < qty; i++) {
-        const token = randomToken(12).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 16);
-        await env.digital
+    // 11. PESTAÑA "DIRECTORIO": Monetización global, perfiles internos, alta rápida externos y 4 banners por categoría
+    if (path === "/api/admin/directory" && method === "GET") {
+      const [cfg, profilesRes, bannersRes] = await Promise.all([
+        env.digital.prepare("SELECT modo_monetizacion, actualizado_en FROM directorio_config WHERE id = 1").first(),
+        env.digital
           .prepare(
-            `INSERT INTO nfc_keychains (token, status, batch_label, price_mxn, price_usd, payment_status, created_by_email, created_at, updated_at)
-             VALUES (?, 'disponible', ?, ?, ?, 'pendiente', ?, ?, ?)`
+            `SELECT p.id, p.user_id, p.profile_type, p.bundle_group_id, p.slug, p.status, p.public_alias,
+                    p.profession_or_category, p.tagline, p.profile_photo_key, p.whatsapp_country_code, p.whatsapp_number,
+                    COALESCE(p.categoria, p.directory_category, 'Otro') AS categoria,
+                    p.subcategoria, p.especialidad,
+                    COALESCE(p.estado_origen, p.state_name, '') AS estado_origen,
+                    COALESCE(p.municipio, p.municipality_name, '') AS municipio,
+                    COALESCE(p.tipo_perfil, 'interno') AS tipo_perfil,
+                    p.url_externa, p.directorio_activo, p.destacado, p.vigencia_directorio, p.reviews_enabled,
+                    u.email, u.legal_full_name
+             FROM profiles p
+             LEFT JOIN users u ON u.id = p.user_id
+             WHERE p.profile_type IN ('virtual','web') OR COALESCE(p.tipo_perfil,'interno') = 'externo'
+             ORDER BY p.destacado DESC, p.created_at DESC
+             LIMIT 400`
           )
-          .bind(token, batch, prices.llavero_mxn, prices.llavero_usd, admin.email, now, now)
-          .run();
-        generated.push({
-          token,
-          nfc_url: `${env.PUBLIC_SITE_URL}/llavero/${token}?origen=nfc`,
-        });
-      }
+          .all(),
+        env.digital.prepare("SELECT * FROM directorio_banners ORDER BY id ASC").all(),
+      ]);
 
-      return jsonResponse({ ok: true, generated });
+      return jsonResponse({
+        config: cfg || { modo_monetizacion: "gratuito" },
+        profiles: profilesRes.results || [],
+        banners: bannersRes.results || [],
+      });
     }
 
-    const keychainCashMatch = path.match(/^\/api\/admin\/keychains\/([^/]+)\/cash$/);
-    if (keychainCashMatch && method === "POST") {
-      const token = keychainCashMatch[1];
-      const body = (await request.json()) as { payment_status?: string };
-      const pStatus = body.payment_status === "cobrado_paypal" ? "cobrado_paypal" : "cobrado_efectivo";
-      const now = nowIso();
+    if (path === "/api/admin/directory/config" && method === "PUT") {
+      const body = (await request.json()) as { modo_monetizacion: string };
+      const modo = body.modo_monetizacion === "pago" ? "pago" : "gratuito";
       await env.digital
         .prepare(
-          `UPDATE nfc_keychains
-           SET payment_status = ?, cash_collected_at = ?, cash_collected_by = ?, updated_at = ?
-           WHERE token = ?`
+          "INSERT INTO directorio_config (id, modo_monetizacion, actualizado_en) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET modo_monetizacion = excluded.modo_monetizacion, actualizado_en = excluded.actualizado_en"
         )
-        .bind(pStatus, now, admin.email, now, token)
+        .bind(modo, nowIso())
+        .run();
+      return jsonResponse({ ok: true, modo_monetizacion: modo });
+    }
+
+    const dirProfMatch = path.match(/^\/api\/admin\/directory\/profiles\/([^/]+)$/);
+    if (dirProfMatch && method === "PUT") {
+      const profileId = dirProfMatch[1];
+      const body = (await request.json()) as Record<string, unknown>;
+      const categoria = sanitizePlainText(body.categoria || "Otro", 60) || "Otro";
+      const subcategoria = sanitizePlainText(body.subcategoria || "", 40) || null;
+      const especialidad = sanitizePlainText(body.especialidad || "", 80) || null;
+      const estado = sanitizePlainText(body.estado_origen || "", 80) || null;
+      const municipio = sanitizePlainText(body.municipio || "", 80) || null;
+      const destacado = body.destacado ? 1 : 0;
+      const directorioActivo = body.directorio_activo ? 1 : 0;
+      const vigencia = sanitizePlainText(body.vigencia_directorio || "", 20) || null;
+      const urlExterna = sanitizePlainText(body.url_externa || "", 400) || null;
+      if (urlExterna && !isValidHttpUrl(urlExterna)) {
+        return jsonResponse({ error: "URL externa inválida." }, 400);
+      }
+
+      await env.digital
+        .prepare(
+          `UPDATE profiles
+           SET categoria = ?, directory_category = ?, subcategoria = ?, especialidad = ?,
+               estado_origen = ?, state_name = ?, municipio = ?, municipality_name = ?,
+               destacado = ?, directorio_activo = ?, vigencia_directorio = ?,
+               url_externa = COALESCE(?, url_externa), updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(
+          categoria,
+          categoria,
+          subcategoria,
+          especialidad,
+          estado,
+          estado,
+          municipio,
+          municipio,
+          destacado,
+          directorioActivo,
+          vigencia,
+          urlExterna,
+          nowIso(),
+          profileId
+        )
         .run();
       return jsonResponse({ ok: true });
     }
 
-    const keychainActionMatch = path.match(/^\/api\/admin\/keychains\/([^/]+)\/action$/);
-    if (keychainActionMatch && method === "POST") {
-      const token = keychainActionMatch[1];
-      const body = (await request.json()) as { action: string };
-      const kc = await env.digital.prepare("SELECT * FROM nfc_keychains WHERE token = ?").bind(token).first<{ profile_id: string | null }>();
-      if (!kc) return jsonResponse({ error: "Llavero no encontrado." }, 404);
-      const now = nowIso();
+    // Alta rápida de cliente externo (multipart/form-data para admitir foto/logo opcional <1 MB en R2)
+    if (path === "/api/admin/directory/external" && method === "POST") {
+      const formData = await request.formData();
+      const nombre = sanitizePlainText(formData.get("nombre_comercial"), 140);
+      const categoria = sanitizePlainText(formData.get("categoria") || "Otro", 60);
+      const subcategoria = sanitizePlainText(formData.get("subcategoria") || "", 40) || null;
+      const especialidad = sanitizePlainText(formData.get("especialidad") || "", 80) || null;
+      const estado = sanitizePlainText(formData.get("estado_origen") || "", 80) || null;
+      const municipio = sanitizePlainText(formData.get("municipio") || "", 80) || null;
+      const descripcion = sanitizePlainText(formData.get("descripcion") || "", 160);
+      const urlExterna = sanitizePlainText(formData.get("url_externa") || "", 400);
+      const vigencia = sanitizePlainText(formData.get("vigencia_directorio") || "", 20) || addDaysIso(nowIso(), 365).slice(0, 10);
+      const destacado = formData.get("destacado") === "true" || formData.get("destacado") === "1" ? 1 : 0;
+      const waNumber = normalizeDigits(formData.get("whatsapp_number") || "", 15);
+      const waCC = normalizeDigits(formData.get("whatsapp_country_code") || "52", 4) || "52";
 
-      if (body.action === "pause") {
-        await env.digital.prepare("UPDATE nfc_keychains SET status = 'en_pausa', updated_at = ? WHERE token = ?").bind(now, token).run();
-        if (kc.profile_id) await env.digital.prepare("UPDATE profiles SET status = 'paused', updated_at = ? WHERE id = ?").bind(now, kc.profile_id).run();
-      } else if (body.action === "activate") {
-        await env.digital.prepare("UPDATE nfc_keychains SET status = 'activado', updated_at = ? WHERE token = ?").bind(now, token).run();
-        if (kc.profile_id) await env.digital.prepare("UPDATE profiles SET status = 'active', updated_at = ? WHERE id = ?").bind(now, kc.profile_id).run();
-      } else if (body.action === "suspend") {
-        await env.digital.prepare("UPDATE nfc_keychains SET status = 'suspendido', updated_at = ? WHERE token = ?").bind(now, token).run();
-        if (kc.profile_id) await env.digital.prepare("UPDATE profiles SET status = 'suspended', updated_at = ? WHERE id = ?").bind(now, kc.profile_id).run();
-      } else if (body.action === "delete") {
-        if (kc.profile_id) await env.digital.prepare("DELETE FROM profiles WHERE id = ?").bind(kc.profile_id).run();
-        await env.digital.prepare("DELETE FROM nfc_keychains WHERE token = ?").bind(token).run();
+      if (!nombre || !urlExterna || !isValidHttpUrl(urlExterna)) {
+        return jsonResponse({ error: "Nombre comercial y URL externa válida (https://...) son obligatorios." }, 400);
       }
+
+      let photoKey: string | null = null;
+      const file = formData.get("file");
+      if (file instanceof File && file.size > 0) {
+        if (!ALLOWED_IMAGE_TYPES.has(file.type) || file.size >= MAX_IMAGE_BYTES) {
+          return jsonResponse({ error: "La imagen debe ser WebP, JPG o PNG y pesar menos de 1 MB." }, 400);
+        }
+        const ext = file.type === "image/webp" ? "webp" : file.type === "image/png" ? "png" : "jpg";
+        photoKey = `profiles/ext-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext}`;
+        await env.card.put(photoKey, file.stream(), {
+          httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
+        });
+      }
+
+      const now = nowIso();
+      const pid = crypto.randomUUID();
+      const slug = await generateUniqueSlug(env.digital, `ext-${nombre}`);
+
+      await env.digital
+        .prepare(
+          `INSERT INTO profiles (
+             id, user_id, profile_type, slug, theme, status, public_alias, profession_or_category,
+             directory_category, categoria, subcategoria, especialidad,
+             state_name, estado_origen, municipality_name, municipio,
+             tagline, profile_photo_key, whatsapp_country_code, whatsapp_number,
+             tipo_perfil, url_externa, directorio_activo, destacado, vigencia_directorio,
+             reviews_enabled, created_at, updated_at
+           ) VALUES (?, ?, 'virtual', ?, 'corporativo', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'externo', ?, 1, ?, ?, 1, ?, ?)`
+        )
+        .bind(
+          pid,
+          admin.id,
+          slug,
+          nombre,
+          especialidad || subcategoria || categoria,
+          categoria,
+          categoria,
+          subcategoria,
+          especialidad,
+          estado,
+          estado,
+          municipio,
+          municipio,
+          descripcion,
+          photoKey,
+          waCC,
+          waNumber,
+          urlExterna,
+          destacado,
+          vigencia,
+          now,
+          now
+        )
+        .run();
+
+      return jsonResponse({ ok: true, id: pid });
+    }
+
+    const delExtMatch = path.match(/^\/api\/admin\/directory\/external\/([^/]+)$/);
+    if (delExtMatch && method === "DELETE") {
+      await env.digital
+        .prepare("DELETE FROM profiles WHERE id = ? AND tipo_perfil = 'externo'")
+        .bind(delExtMatch[1])
+        .run();
       return jsonResponse({ ok: true });
     }
 
-    // 12. Enlaces dinámicos de cobro (PayPal activo / Mercado Pago y Stripe modulares)
+    // Banners independientes de /directorio por categoría (Música, Entretenimiento, Profesionistas y Oficios, Otro)
+    const dirBannerMatch = path.match(/^\/api\/admin\/directory\/banners\/([^/]+)$/);
+    if (dirBannerMatch && method === "PUT") {
+      const cat = decodeURIComponent(dirBannerMatch[1]);
+      if (!DIRECTORY_BANNER_CATS.has(cat)) return jsonResponse({ error: "Categoría de banner inválida." }, 400);
+      const body = (await request.json()) as {
+        enlace_destino?: string;
+        vigencia?: string;
+        activo?: boolean;
+        modo_respaldo?: string;
+      };
+      const enlace = sanitizePlainText(body.enlace_destino || "", 400);
+      if (enlace && !isValidHttpUrl(enlace)) return jsonResponse({ error: "Enlace destino inválido." }, 400);
+      const modo = body.modo_respaldo === "oculto" ? "oculto" : "digital_card";
+
+      await env.digital
+        .prepare(
+          `INSERT INTO directorio_banners (categoria, enlace_destino, vigencia, activo, modo_respaldo)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(categoria) DO UPDATE SET
+             enlace_destino = excluded.enlace_destino,
+             vigencia = excluded.vigencia,
+             activo = excluded.activo,
+             modo_respaldo = excluded.modo_respaldo`
+        )
+        .bind(cat, enlace || null, sanitizePlainText(body.vigencia || "", 20) || null, body.activo ? 1 : 0, modo)
+        .run();
+      return jsonResponse({ ok: true });
+    }
+
+    const dirBannerImgMatch = path.match(/^\/api\/admin\/directory\/banners\/([^/]+)\/image$/);
+    if (dirBannerImgMatch && method === "POST") {
+      const cat = decodeURIComponent(dirBannerImgMatch[1]);
+      if (!DIRECTORY_BANNER_CATS.has(cat)) return jsonResponse({ error: "Categoría de banner inválida." }, 400);
+      const formData = await request.formData();
+      const file = formData.get("file");
+      if (!(file instanceof File) || !ALLOWED_IMAGE_TYPES.has(file.type) || file.size >= MAX_IMAGE_BYTES) {
+        return jsonResponse({ error: "Banner inválido o superior a 1 MB (recomendado 800×200 px)." }, 400);
+      }
+      const ext = file.type === "image/webp" ? "webp" : file.type === "image/png" ? "png" : "jpg";
+      const r2Key = `ads/dir-${Date.now()}-${crypto.randomUUID().slice(0, 5)}.${ext}`;
+      await env.card.put(r2Key, file.stream(), {
+        httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
+      });
+      const imageUrl = `/media/${encodeURIComponent(r2Key)}`;
+      await env.digital
+        .prepare("UPDATE directorio_banners SET imagen_url = ? WHERE categoria = ?")
+        .bind(imageUrl, cat)
+        .run();
+      return jsonResponse({ ok: true, imagen_url: imageUrl });
+    }
+
+    // 12. Enlaces dinámicos de cobro
     if (path === "/api/admin/payments/link" && method === "POST") {
       const body = (await request.json()) as {
         gateway?: "paypal" | "mercadopago" | "stripe";
@@ -749,7 +831,7 @@ export async function handleAdminApi(
       return jsonResponse({ items: rows.results || [] });
     }
 
-    // 13. PESTAÑA ANUNCIOS (4 espacios 800×200 px + paquetes 1, 3, 6 meses y 1 año)
+    // 13. PESTAÑA ANUNCIOS (4 espacios 800×200 px)
     if (path === "/api/admin/ads" && method === "GET") {
       const slots = await env.digital.prepare("SELECT * FROM ad_slots ORDER BY slot_id ASC").all();
       const requests = await env.digital.prepare("SELECT * FROM ad_requests ORDER BY created_at DESC LIMIT 100").all();
@@ -849,7 +931,7 @@ export async function handleAdminApi(
       return jsonResponse({ ok: true });
     }
 
-    // 14. Gobernanza: Denuncias (sin suspensión automática), 3 Strikes manuales, Lista Negra y Cron
+    // 14. Gobernanza: Denuncias, 3 Strikes, Lista Negra y Cron
     if (path === "/api/admin/complaints" && method === "GET") {
       const rows = await env.digital
         .prepare(
@@ -899,7 +981,10 @@ export async function handleAdminApi(
     if (strikeMatch && method === "POST") {
       const uid = strikeMatch[1];
       const body = (await request.json()) as { delta?: number; suspend?: boolean; reason?: string };
-      const u = await env.digital.prepare("SELECT strikes_count, strikes_notes FROM users WHERE id = ?").bind(uid).first<{ strikes_count: number; strikes_notes: string }>();
+      const u = await env.digital
+        .prepare("SELECT strikes_count, strikes_notes FROM users WHERE id = ?")
+        .bind(uid)
+        .first<{ strikes_count: number; strikes_notes: string }>();
       if (!u) return jsonResponse({ error: "Usuario no encontrado." }, 404);
       const now = nowIso();
       const next = Math.max(0, Math.min(3, (u.strikes_count || 0) + Number(body.delta || 0)));
@@ -962,9 +1047,7 @@ export async function handleAdminApi(
     // 15. Generador QR SVG de alta resolución
     if (path === "/api/admin/qr" && method === "GET") {
       const targetUrl = url.searchParams.get("url") || "";
-      if (!isValidHttpUrl(targetUrl)) {
-        return jsonResponse({ error: "URL inválida para código QR." }, 400);
-      }
+      if (!isValidHttpUrl(targetUrl)) return jsonResponse({ error: "URL inválida para código QR." }, 400);
       const svg = generateQrSvg(targetUrl, 600);
       return applySecurityHeaders(
         new Response(svg, {

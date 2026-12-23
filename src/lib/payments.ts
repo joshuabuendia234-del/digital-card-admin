@@ -4,10 +4,6 @@ import { nowIso, safeJsonParse } from "./utils";
 export const DEFAULT_PRICES: PlatformPrices = {
   virtual_mxn: 70,
   virtual_usd: 5,
-  nfc_mxn: 250,
-  nfc_usd: 15,
-  llavero_mxn: 150,
-  llavero_usd: 9,
   web_mxn: 150,
   web_usd: 10,
   bundle_2x1_mxn: 100,
@@ -17,15 +13,18 @@ export const DEFAULT_PRICES: PlatformPrices = {
   promo_2x1_valid_until: "2029-12-31",
 };
 
+// Ocultas por defecto en portada y flujo de cliente hasta que el administrador las configure y active explícitamente
 export const DEFAULT_GATEWAYS: PaymentGatewayConfig = {
-  paypal_active: true,
-  paypal_me_handle: "waltermediastudio",
-  paypal_business_email: "pagos@waltermediastudio.com",
+  paypal_active: false,
+  paypal_me_handle: "",
+  paypal_business_email: "",
   paypal_currency_note:
     "Los pagos internacionales se procesan en USD a través de PayPal. La conversión desde tu moneda local es aplicada automáticamente por PayPal o tu banco emisor.",
   mercadopago_enabled: false,
+  mercadopago_link: "",
   mercadopago_status: "future_ready",
   stripe_enabled: false,
+  stripe_link: "",
   stripe_status: "future_ready",
 };
 
@@ -50,22 +49,16 @@ export function resolvePriceForModality(
   switch (modality) {
     case "virtual":
       return { mxn: prices.virtual_mxn, usd: prices.virtual_usd, label: "Tarjeta Virtual (365 días)" };
-    case "nfc":
-      return { mxn: prices.nfc_mxn, usd: prices.nfc_usd, label: "Tarjeta NFC Física + Digital (365 días)" };
-    case "llavero":
-    case "llavero_renewal":
-      return { mxn: prices.llavero_mxn, usd: prices.llavero_usd, label: "Llavero NFC (365 días)" };
     case "web":
       return { mxn: prices.web_mxn, usd: prices.web_usd, label: "Página Web / Mini Sitio Web (365 días)" };
     case "bundle_2x1_virtual":
-    case "bundle_2x1_nfc":
       return {
         mxn: prices.bundle_2x1_mxn,
         usd: prices.bundle_2x1_usd,
-        label: "Paquete Integral 2x1 (Web 365 días + Tarjeta 395 días)",
+        label: "Paquete Integral 2x1 (Página Web 365 días + Tarjeta Virtual 395 días)",
       };
     default:
-      return { mxn: 0, usd: 0, label: "Cortesía Gratuita 30 días" };
+      return { mxn: 0, usd: 0, label: "Prueba Gratuita 40 días" };
   }
 }
 
@@ -80,11 +73,6 @@ export interface GeneratedPaymentLink {
   email_preview: string;
 }
 
-/**
- * Estándar unificado Red Promotor:
- * - PayPal activo inicial con montos leídos en tiempo real desde D1 (env.digital)
- * - Mercado Pago (MX) y Stripe (Internacional) preparados modularmente para activación futura
- */
 export async function createDynamicPaymentLink(
   env: Env,
   params: {
@@ -100,23 +88,24 @@ export async function createDynamicPaymentLink(
   const priceInfo = resolvePriceForModality(prices, params.modality);
   const currency = params.currency || (params.gateway === "mercadopago" ? "MXN" : "USD");
 
-  if (params.gateway === "mercadopago" && !cfg.mercadopago_enabled) {
-    throw new Error(
-      "Mercado Pago está preparado modularmente para integración futura. Activa PayPal o configura MERCADOPAGO_ACCESS_TOKEN."
-    );
+  if (params.gateway === "paypal" && (!cfg.paypal_active || !cfg.paypal_me_handle)) {
+    throw new Error("PayPal no está configurado o activo en el Panel Maestro.");
   }
-  if (params.gateway === "stripe" && !cfg.stripe_enabled) {
-    throw new Error(
-      "Stripe está preparado modularmente para integración futura. Activa PayPal o configura STRIPE_SECRET_KEY."
-    );
+  if (params.gateway === "mercadopago" && (!cfg.mercadopago_enabled || !cfg.mercadopago_link)) {
+    throw new Error("Mercado Pago no está configurado o activo en el Panel Maestro.");
+  }
+  if (params.gateway === "stripe" && (!cfg.stripe_enabled || !cfg.stripe_link)) {
+    throw new Error("Stripe no está configurado o activo en el Panel Maestro.");
   }
 
   const amountStr = currency === "USD" ? priceInfo.usd.toFixed(2) : String(priceInfo.mxn);
-  const handle = (cfg.paypal_me_handle || "waltermediastudio").replace(/[^a-zA-Z0-9._-]/g, "");
+  const handle = (cfg.paypal_me_handle || "").replace(/[^a-zA-Z0-9._-]/g, "");
   const paymentUrl =
     params.gateway === "paypal"
       ? `https://www.paypal.com/paypalme/${handle}/${amountStr}${currency}`
-      : `https://panel.digitalcard.waltermediastudio.com/?gateway=${params.gateway}&modality=${params.modality}`;
+      : params.gateway === "mercadopago"
+      ? cfg.mercadopago_link
+      : cfg.stripe_link;
 
   const id = crypto.randomUUID();
   const now = nowIso();
@@ -140,7 +129,7 @@ export async function createDynamicPaymentLink(
     )
     .run();
 
-  const emailPreview = `Hola, aquí tienes tu enlace oficial de pago (${params.gateway.toUpperCase()}) de DIGITAL CARD para ${priceInfo.label}: ${paymentUrl} — Monto: ${amountStr} ${currency}. ${cfg.paypal_currency_note}`;
+  const emailPreview = `Hola, aquí tienes tu enlace oficial de pago (${params.gateway.toUpperCase()}) de DIGITAL CARD para ${priceInfo.label}: ${paymentUrl} — Monto: ${amountStr} ${currency}.`;
 
   let emailSent = false;
   if (env.RESEND_API_KEY) {

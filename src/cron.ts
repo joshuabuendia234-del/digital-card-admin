@@ -2,7 +2,7 @@ import { logStructured, nowIso } from "./lib/utils";
 
 /**
  * Cron Trigger diario en Cloudflare (`0 3 * * *`):
- * 1. Pasa a estado 'paused' los perfiles y llaveros cuyo vencimiento expiró (conservando datos, R2, QR y URL NFC).
+ * 1. Pasa a estado 'paused' los perfiles cuyo vencimiento expiró (conservando datos, R2, QR y enlace).
  * 2. Purga registros bloqueados que hayan cumplido 120 días (LFPDPPP).
  * 3. Limpia archivos huérfanos en Cloudflare R2 (env.card) sin tocar respaldos soft-delete ni branding/ads.
  * 4. Genera un respaldo JSON completo de D1 (env.digital) dentro de R2 (`backups/d1-YYYY-MM-DD.json`).
@@ -14,45 +14,39 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
   backup_r2_key: string;
 }> {
   const now = nowIso();
+  const todayDate = now.slice(0, 10);
 
-  // 1. Auto-pausa perfiles vencidos
+  // 1. Auto-pausa perfiles internos vencidos
   const pauseProfilesRes = await env.digital
     .prepare(
       `UPDATE profiles
        SET status = 'paused', updated_at = ?
-       WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at < ?`
+       WHERE status = 'active' AND COALESCE(tipo_perfil,'interno') = 'interno' AND expires_at IS NOT NULL AND expires_at < ?`
     )
     .bind(now, now)
     .run();
 
-  // Auto-pausa llaveros NFC vencidos
-  await env.digital
-    .prepare(
-      `UPDATE nfc_keychains
-       SET status = 'en_pausa', updated_at = ?
-       WHERE status = 'activado' AND vencimiento_llavero IS NOT NULL AND vencimiento_llavero < ?`
-    )
-    .bind(now, now)
-    .run();
-
-  // Desactivar anuncios vencidos
+  // Desactivar anuncios vencidos (ad_slots y directorio_banners)
   await env.digital
     .prepare(`UPDATE ad_slots SET active = 0, updated_at = ? WHERE active = 1 AND expires_at IS NOT NULL AND expires_at < ?`)
     .bind(now, now)
+    .run();
+  await env.digital
+    .prepare(`UPDATE directorio_banners SET activo = 0 WHERE activo = 1 AND vigencia IS NOT NULL AND vigencia < ?`)
+    .bind(todayDate)
     .run();
 
   const pausedProfiles = pauseProfilesRes.meta?.changes || 0;
 
   // 2. Purgar sesiones vencidas y bloqueos SHA-256 de 120 días (LFPDPPP)
   await env.digital.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now).run();
-
   const purgeBlocksRes = await env.digital
     .prepare("DELETE FROM deleted_blocks_120d WHERE blocked_until < ?")
     .bind(now)
     .run();
   const purgedBlocks = purgeBlocksRes.meta?.changes || 0;
 
-  // 3. Recolectar todas las claves R2 activas (incluyendo respaldos soft-delete protegidos!)
+  // 3. Recolectar todas las claves R2 activas (incluyendo respaldos soft-delete protegidos)
   const activeR2Keys = new Set<string>();
 
   const profileKeys = await env.digital
@@ -64,7 +58,6 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
     if (row.hero_image_key) activeR2Keys.add(row.hero_image_key);
   }
 
-  // Incluye tanto media activa como soft-deleted (is_deleted = 1) para conservar respaldo legal
   const mediaKeys = await env.digital
     .prepare("SELECT r2_key FROM profile_media WHERE r2_key IS NOT NULL")
     .all<{ r2_key: string }>();
@@ -98,6 +91,15 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
     if (row.image_r2_key) activeR2Keys.add(row.image_r2_key);
   }
 
+  const dirBannerKeys = await env.digital
+    .prepare("SELECT imagen_url FROM directorio_banners WHERE imagen_url IS NOT NULL")
+    .all<{ imagen_url: string }>();
+  for (const row of dirBannerKeys.results || []) {
+    if (row.imagen_url && row.imagen_url.startsWith("/media/")) {
+      activeR2Keys.add(decodeURIComponent(row.imagen_url.slice("/media/".length)));
+    }
+  }
+
   const adReqKeys = await env.digital
     .prepare("SELECT banner_r2_key FROM ad_requests WHERE banner_r2_key IS NOT NULL")
     .all<{ banner_r2_key: string }>();
@@ -105,7 +107,6 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
     if (row.banner_r2_key) activeR2Keys.add(row.banner_r2_key);
   }
 
-  // Limpiar únicamente objetos huérfanos bajo `profiles/` que tengan más de 48h y no estén referenciados
   let deletedOrphans = 0;
   const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
   let cursor: string | undefined;
@@ -124,10 +125,11 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
   // 4. Respaldo lógico de D1 en Cloudflare R2
   const tablesToBackup = [
     "platform_settings",
+    "directorio_config",
+    "directorio_banners",
     "users",
     "profiles",
     "profile_media",
-    "nfc_keychains",
     "nips",
     "reviews",
     "complaints",
@@ -140,8 +142,7 @@ export async function runDailyMaintenanceCron(env: Env): Promise<{
     snapshot[tbl] = res.results || [];
   }
 
-  const dateTag = now.slice(0, 10);
-  const backupKey = `backups/d1-backup-${dateTag}.json`;
+  const backupKey = `backups/d1-backup-${todayDate}.json`;
   await env.card.put(backupKey, JSON.stringify({ generated_at: now, tables: snapshot }), {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
   });

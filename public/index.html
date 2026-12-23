@@ -42,7 +42,7 @@
     </header>
 
     <main class="container">
-      <!-- Marcador Global de Ingresos / Visitas -->
+      <!-- Marcador Global de Visitas e Interacciones -->
       <section class="card">
         <div class="row-wrap" style="justify-content:space-between; margin-bottom:0.75rem;">
           <h2 class="card-title" style="margin:0;">Marcador Global de Visitas e Interacciones</h2>
@@ -51,7 +51,7 @@
         <div id="global-scoreboard" class="scoreboard-grid"></div>
       </section>
 
-      <!-- Controles Globales Permanentes (Fuera de las 6 Pestañas) -->
+      <!-- Controles Globales Permanentes -->
       <section class="global-controls-grid">
         <!-- 1. Conexión Cloudflare D1 / R2 -->
         <article class="card">
@@ -88,9 +88,12 @@
 
         <!-- 3. Redes Sociales y WhatsApp Global de la Plataforma -->
         <article class="card">
-          <h3 class="card-title">3. Redes Sociales y WhatsApp Global</h3>
+          <h3 class="card-title">3. Redes Sociales y WhatsApp Oficial</h3>
+          <p style="font-size:0.8rem; color:#a3a3ad; margin-bottom:0.6rem;">
+            Si WhatsApp se deja vacío, permanece oculto en portada y en registro de clientes.
+          </p>
           <form id="form-global-socials" class="form-grid">
-            <label class="field">WhatsApp Oficial (E.164 sin +)<input name="whatsapp" type="text" placeholder="525512345678"></label>
+            <label class="field">WhatsApp Oficial (E.164 sin +)<input name="whatsapp" type="text" placeholder="525512345678 (vacío = oculto)"></label>
             <label class="field">Facebook<input name="facebook" type="url" placeholder="https://facebook.com/..."></label>
             <label class="field">Instagram<input name="instagram" type="url" placeholder="https://instagram.com/..."></label>
             <label class="field">TikTok<input name="tiktok" type="url" placeholder="https://tiktok.com/@..."></label>
@@ -98,22 +101,21 @@
             <label class="field">X (Twitter)<input name="x" type="url" placeholder="https://x.com/..."></label>
             <label class="field">LinkedIn<input name="linkedin" type="url" placeholder="https://linkedin.com/in/..."></label>
             <div style="display:flex; align-items:flex-end;">
-              <button class="btn btn-gold" type="submit">Guardar Redes</button>
+              <button class="btn btn-gold" type="submit">Guardar</button>
             </div>
           </form>
         </article>
       </section>
 
-      <!-- Barra de 6 Pestañas Operativas + Gobernanza/Pasarelas -->
+      <!-- Barra de Pestañas Operativas (Sin Tarjeta NFC ni Llavero; incluye Directorio) -->
       <section class="card">
         <nav class="tabs-nav" aria-label="Pestañas del Panel Maestro">
           <button class="tab-btn active" data-tab="virtual" type="button">1. Tarjetas Virtuales</button>
-          <button class="tab-btn" data-tab="nfc" type="button">2. Tarjeta NFC</button>
-          <button class="tab-btn" data-tab="llavero" type="button">3. Llavero</button>
-          <button class="tab-btn" data-tab="web" type="button">4. Páginas Web</button>
-          <button class="tab-btn" data-tab="bundle_2x1" type="button">5. 2x1 / Paquete Integral</button>
-          <button class="tab-btn" data-tab="anuncios" type="button">6. Anuncios (800×200)</button>
-          <button class="tab-btn" data-tab="gobernanza" type="button">Gobernanza, Pasarelas y Legales</button>
+          <button class="tab-btn" data-tab="web" type="button">2. Páginas Web</button>
+          <button class="tab-btn" data-tab="bundle_2x1" type="button">3. 2x1 / Paquete Integral</button>
+          <button class="tab-btn" data-tab="directorio" type="button">4. Directorio</button>
+          <button class="tab-btn" data-tab="anuncios" type="button">5. Anuncios (800×200)</button>
+          <button class="tab-btn" data-tab="gobernanza" type="button">6. Gobernanza, Pasarelas y Legales</button>
         </nav>
 
         <div id="tab-content" style="margin-top:1rem;"></div>
@@ -121,7 +123,7 @@
     </main>
   </div>
 
-  <!-- Modal Dinámico (Generador Tarjetas Propias / Cortesías / Backups / Confirmaciones) -->
+  <!-- Modal Dinámico -->
   <div id="modal-backdrop" class="modal-backdrop" hidden>
     <div class="modal-card">
       <div class="row-wrap" style="justify-content:space-between;">

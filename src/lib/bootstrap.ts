@@ -6,10 +6,11 @@ const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT UNIQUE NOT NULL, role TEXT NOT NULL DEFAULT 'client', legal_full_name TEXT, phone_country_code TEXT DEFAULT '52', phone_number TEXT, account_plan TEXT, is_courtesy INTEGER NOT NULL DEFAULT 0, registration_completed INTEGER NOT NULL DEFAULT 0, vencimiento_web TEXT, vencimiento_tarjeta TEXT, vencimiento_nfc TEXT, vencimiento_llavero TEXT, status TEXT NOT NULL DEFAULT 'pending', strikes_count INTEGER NOT NULL DEFAULT 0, strikes_notes TEXT NOT NULL DEFAULT '[]', suspended_reason TEXT, deactivated_at TEXT, device_hash TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS legal_acceptances (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, modality TEXT NOT NULL, ip_hash TEXT NOT NULL, device_hash TEXT NOT NULL, accepted_at TEXT NOT NULL, legal_version TEXT NOT NULL, check_terms_service INTEGER NOT NULL, check_retention_backup INTEGER NOT NULL, check_privacy_lfpdppp INTEGER NOT NULL, check_lawful_use_disclaimer INTEGER NOT NULL, user_agent TEXT)`,
   `CREATE TABLE IF NOT EXISTS nips (code TEXT PRIMARY KEY, modality TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'available', days_granted INTEGER NOT NULL DEFAULT 365, price_mxn INTEGER NOT NULL DEFAULT 0, price_usd REAL NOT NULL DEFAULT 0, payment_gateway TEXT NOT NULL DEFAULT 'paypal', valid_until TEXT, created_by_email TEXT NOT NULL, created_at TEXT NOT NULL, used_by_user_id TEXT, used_by_email TEXT, used_at TEXT, notes TEXT)`,
-  `CREATE TABLE IF NOT EXISTS nfc_keychains (token TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'disponible', batch_label TEXT, price_mxn INTEGER NOT NULL DEFAULT 150, price_usd REAL NOT NULL DEFAULT 9, payment_status TEXT NOT NULL DEFAULT 'pendiente', cash_collected_at TEXT, cash_collected_by TEXT, claimed_by_user_id TEXT, profile_id TEXT, activated_at TEXT, vencimiento_llavero TEXT, nfc_taps INTEGER NOT NULL DEFAULT 0, created_by_email TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS courtesy_invites (code TEXT PRIMARY KEY, label TEXT, days_valid INTEGER NOT NULL DEFAULT 30, status TEXT NOT NULL DEFAULT 'active', max_uses INTEGER, uses_count INTEGER NOT NULL DEFAULT 0, created_by_email TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS courtesy_invites (code TEXT PRIMARY KEY, label TEXT, days_valid INTEGER NOT NULL DEFAULT 40, status TEXT NOT NULL DEFAULT 'active', max_uses INTEGER, uses_count INTEGER NOT NULL DEFAULT 0, created_by_email TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS courtesy_claims (id TEXT PRIMARY KEY, invite_code TEXT, claim_type TEXT NOT NULL DEFAULT 'courtesy_2x1', email TEXT NOT NULL, phone_e164 TEXT NOT NULL, device_hash TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, blocked_until TEXT)`,
-  `CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile_type TEXT NOT NULL, bundle_group_id TEXT, slug TEXT UNIQUE NOT NULL, keychain_token TEXT UNIQUE, theme TEXT NOT NULL DEFAULT 'corporativo', status TEXT NOT NULL DEFAULT 'active', public_alias TEXT, profession_or_category TEXT, directory_category TEXT DEFAULT 'Profesionistas y Oficios', state_name TEXT, municipality_name TEXT, coverage_states_json TEXT NOT NULL DEFAULT '[]', tagline TEXT, hero_image_key TEXT, hero_cta_text TEXT, hero_cta_url TEXT, profile_photo_key TEXT, logo_key TEXT, phone_country_code TEXT DEFAULT '52', phone_number TEXT, whatsapp_country_code TEXT DEFAULT '52', whatsapp_number TEXT, secondary_phones_json TEXT NOT NULL DEFAULT '[]', email_public TEXT, address_text TEXT, maps_url TEXT, timezone TEXT NOT NULL DEFAULT 'America/Mexico_City', about_text TEXT, schedule_json TEXT NOT NULL DEFAULT '{}', costs_json TEXT NOT NULL DEFAULT '[]', promotions_json TEXT NOT NULL DEFAULT '[]', faq_json TEXT NOT NULL DEFAULT '[]', socials_json TEXT NOT NULL DEFAULT '{}', show_visit_counter INTEGER NOT NULL DEFAULT 0, show_floating_whatsapp INTEGER NOT NULL DEFAULT 1, reviews_enabled INTEGER NOT NULL DEFAULT 0, reviews_lfpdppp_accepted_at TEXT, synced_from_web INTEGER NOT NULL DEFAULT 0, is_courtesy INTEGER NOT NULL DEFAULT 0, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile_type TEXT NOT NULL, bundle_group_id TEXT, slug TEXT UNIQUE NOT NULL, keychain_token TEXT UNIQUE, theme TEXT NOT NULL DEFAULT 'corporativo', status TEXT NOT NULL DEFAULT 'active', public_alias TEXT, profession_or_category TEXT, directory_category TEXT DEFAULT 'Otro', categoria TEXT DEFAULT 'Otro', subcategoria TEXT, especialidad TEXT, state_name TEXT, estado_origen TEXT, municipality_name TEXT, municipio TEXT, coverage_states_json TEXT NOT NULL DEFAULT '[]', tagline TEXT, hero_image_key TEXT, hero_cta_text TEXT, hero_cta_url TEXT, profile_photo_key TEXT, logo_key TEXT, phone_country_code TEXT DEFAULT '52', phone_number TEXT, whatsapp_country_code TEXT DEFAULT '52', whatsapp_number TEXT, secondary_phones_json TEXT NOT NULL DEFAULT '[]', email_public TEXT, address_text TEXT, maps_url TEXT, timezone TEXT NOT NULL DEFAULT 'America/Mexico_City', about_text TEXT, schedule_json TEXT NOT NULL DEFAULT '{}', costs_json TEXT NOT NULL DEFAULT '[]', promotions_json TEXT NOT NULL DEFAULT '[]', faq_json TEXT NOT NULL DEFAULT '[]', socials_json TEXT NOT NULL DEFAULT '{}', payment_links_json TEXT DEFAULT '{}', tipo_perfil TEXT DEFAULT 'interno', url_externa TEXT, directorio_activo INTEGER DEFAULT 0, destacado INTEGER DEFAULT 0, vigencia_directorio TEXT, show_visit_counter INTEGER NOT NULL DEFAULT 0, show_floating_whatsapp INTEGER NOT NULL DEFAULT 1, reviews_enabled INTEGER NOT NULL DEFAULT 0, reviews_lfpdppp_accepted_at TEXT, synced_from_web INTEGER NOT NULL DEFAULT 0, is_courtesy INTEGER NOT NULL DEFAULT 0, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS directorio_config (id INTEGER PRIMARY KEY CHECK (id = 1), modo_monetizacion TEXT NOT NULL DEFAULT 'gratuito', actualizado_en TEXT DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS directorio_banners (id INTEGER PRIMARY KEY AUTOINCREMENT, categoria TEXT NOT NULL UNIQUE, imagen_url TEXT, enlace_destino TEXT, activo INTEGER NOT NULL DEFAULT 0, vigencia TEXT, modo_respaldo TEXT NOT NULL DEFAULT 'digital_card')`,
   `CREATE TABLE IF NOT EXISTS profile_media (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, bundle_group_id TEXT, shared_resource_id TEXT, media_type TEXT NOT NULL, r2_key TEXT, external_url TEXT, caption TEXT, sort_order INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0, deleted_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS soft_delete_backups (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, profile_id TEXT NOT NULL, backup_reason TEXT NOT NULL, snapshot_json TEXT NOT NULL, r2_keys_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS service_review_nips (code TEXT PRIMARY KEY, profile_id TEXT NOT NULL, owner_user_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'available', used_by_hash TEXT, used_at TEXT, created_at TEXT NOT NULL)`,
@@ -25,8 +26,8 @@ const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS cron_logs (id TEXT PRIMARY KEY, run_at TEXT NOT NULL, purged_blocks_120d INTEGER NOT NULL DEFAULT 0, paused_profiles INTEGER NOT NULL DEFAULT 0, deleted_r2_orphans INTEGER NOT NULL DEFAULT 0, backup_r2_key TEXT, summary_json TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_profiles_user_id ON profiles(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_profiles_slug ON profiles(slug)`,
-  `CREATE INDEX IF NOT EXISTS idx_profiles_directory ON profiles(status, reviews_enabled, directory_category, state_name)`,
-  `CREATE INDEX IF NOT EXISTS idx_keychains_status ON nfc_keychains(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_profiles_directorio_v2 ON profiles(categoria, directorio_activo, destacado)`,
+  `CREATE INDEX IF NOT EXISTS idx_profiles_ubicacion_v2 ON profiles(estado_origen, municipio)`,
   `CREATE INDEX IF NOT EXISTS idx_reviews_profile ON reviews(profile_id, created_at DESC)`,
 ];
 
@@ -53,29 +54,29 @@ const DEFAULT_PROFANITY_WORDS = [
 
 const DEFAULT_LEGAL_TEXTS = {
   terms_service:
-    "Términos de Servicio y Condiciones de Suscripción de DIGITAL CARD (Walter Media Studio). Cada suscripción regular otorga 365 días de alojamiento perimetral en Cloudflare Edge; en Paquete Integral 2x1 la Página Web cuenta con 365 días y la Tarjeta (Virtual o NFC) con 395 días calendario (365 + 30 días de regalo). Al vencer sin renovación, el servicio pasa automáticamente a estado 'En Pausa' conservando datos, recursos y URL física inmutable.",
+    "Términos de Servicio y Condiciones de Suscripción de DIGITAL CARD (Walter Media Studio). Cada suscripción regular otorga 365 días de alojamiento en Cloudflare Edge; en Paquete Integral 2x1 la Página Web cuenta con 365 días y la Tarjeta Virtual con 395 días calendario (365 + 30 días de regalo). Las pruebas gratuitas / cortesías otorgan 40 días sin costo incluyendo visibilidad en /directorio. Al vencer sin renovación, el servicio pasa automáticamente a estado 'En Pausa' conservando datos, recursos, enlace y código QR.",
   retention_backup:
     "Política de Retención y Respaldo: Para auditoría, seguridad legal y prevención de abusos, toda eliminación masiva de imágenes, videos o datos clave se ejecuta como soft-delete, conservando una copia privada de respaldo en Cloudflare R2/D1 exclusivamente accesible para el administrador. Las bajas o bloqueos conservan una huella SHA-256 anónima e irreversible durante 120 días.",
   privacy_lfpdppp:
-    "Aviso de Privacidad (LFPDPPP de México): Walter Media Studio protege tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares. Para prevenir reseñas duplicadas, denuncias repetidas y abuso de cortesías se emplea un hash criptográfico SHA-256 irreversible (IP + navegador/dispositivo) con retención máxima de 120 días tras baja.",
+    "Aviso de Privacidad (LFPDPPP de México): Walter Media Studio protege tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares. Por privacidad y seguridad no se solicita ni publica tu colonia. Para prevenir reseñas duplicadas, denuncias repetidas y abuso de cortesías se emplea un hash criptográfico SHA-256 irreversible (IP + navegador/dispositivo) con retención máxima de 120 días tras baja.",
   lawful_use_disclaimer:
-    "Uso Lícito y Deslinde Total de Responsabilidad: El suscriptor y titular asume de manera total, directa y exclusiva toda la responsabilidad legal por el contenido, enlaces externos, archivos multimedia, productos, servicios y mensajes publicados a través de su tarjeta o página web, deslindando y eximiendo formalmente a Walter Media Studio y a la plataforma DIGITAL CARD de cualquier uso indebido, engañoso o ilícito (incluyendo comercialización de narcóticos, sustancias prohibidas o medicamentos controlados, fraudes financieros, esquemas piramidales, usurpación de identidad, extorsión o conductas penadas por la legislación vigente). DIGITAL CARD se reserva la facultad de suspensión inmediata, bloqueo irrevocable y eliminación definitiva de la cuenta sin derecho a reembolso.",
+    "Uso Lícito y Deslinde Total de Responsabilidad: El suscriptor y titular asume de manera total, directa y exclusiva toda la responsabilidad legal por el contenido, enlaces externos, archivos multimedia, productos, servicios y mensajes publicados a través de su tarjeta o página web, deslindando y eximiendo formalmente a Walter Media Studio y a la plataforma DIGITAL CARD de cualquier uso indebido, engañoso o ilícito. DIGITAL CARD se reserva la facultad de suspensión inmediata, bloqueo irrevocable y eliminación definitiva sin derecho a reembolso.",
   ads_terms:
-    "Términos y Condiciones de Publicidad: Los 4 espacios publicitarios oficiales (cabecera y pie de Página de Inicio y Directorio Público) operan con banners responsivos únicos de 800 × 200 px (proporción 4:1) bajo paquetes de 1, 3, 6 meses y 1 año. Todo anuncio está sujeto a revisión administrativa de uso lícito.",
+    "Términos y Condiciones de Publicidad: Los espacios publicitarios oficiales (800 × 200 px, proporción 4:1) operan bajo paquetes de 1, 3, 6 meses y 1 año. Todo anuncio está sujeto a revisión administrativa de uso lícito.",
 };
 
 const DEFAULT_FAQ = [
   {
-    q: "¿Necesito descargar una aplicación para leer mi Tarjeta o Llavero NFC?",
-    a: "No. Cualquier teléfono iOS o Android compatible con NFC abre de inmediato tu perfil completo al acercarlo, sin apps ni créditos de lectura.",
+    q: "¿Cómo comparto mi Tarjeta Digital o Página Web?",
+    a: "Mediante tu enlace limpio permanente y tu código QR descargable de alta resolución (SVG y PNG), listo para WhatsApp, redes sociales, tarjetas impresas y volantes.",
   },
   {
-    q: "¿Puedo actualizar mis fotos, precios o redes después de grabar el chip NFC?",
-    a: "Sí. El chip NTAG213/NTAG215 almacena únicamente tu enlace permanente con bloqueo físico de solo lectura; tus cambios se reflejan en tiempo real.",
+    q: "¿Cuánto dura la prueba gratuita?",
+    a: "Todas las modalidades de cortesía o prueba gratuita (Tarjeta Virtual, Página Web y Paquete Integral 2x1, incluyendo visibilidad en el Directorio Público) duran 40 días sin costo.",
   },
   {
-    q: "¿Qué ocurre cuando se cumplen 365 días en el Paquete Integral 2x1?",
-    a: "La Página Web pasa a 'En Pausa' conservando todo tu contenido y tu Tarjeta (Virtual o NFC) continúa operando 30 días extra gratis de forma autónoma.",
+    q: "¿Qué ocurre cuando se cumplen 365 días en el Paquete Integral 2x1 pagado?",
+    a: "La Página Web pasa a 'En Pausa' conservando todo tu contenido y tu Tarjeta Virtual continúa operando 30 días extra gratis (395 días en total) de forma autónoma.",
   },
 ];
 
@@ -86,10 +87,6 @@ const DEFAULT_AD_SLOTS = [
   { slot_id: "directory_footer", placement: "Directorio Público — Pie de página (800×200 px)" },
 ];
 
-/**
- * Autoinicialización idempotente de Cloudflare D1 (env.digital) y R2 (env.card).
- * Crea tablas, índices, valores base y carpetas R2 sin sobrescribir datos existentes.
- */
 export async function initializeCloudflareResources(env: Env): Promise<{
   d1_tables_verified: number;
   r2_prefixes_verified: string[];
@@ -100,6 +97,39 @@ export async function initializeCloudflareResources(env: Env): Promise<{
 
   for (const sql of SCHEMA_STATEMENTS) {
     await env.digital.prepare(sql).run();
+  }
+
+  // Asegurar columnas nuevas en profiles si la tabla existía previamente
+  const colsRes = await env.digital.prepare("PRAGMA table_info(profiles)").all<{ name: string }>();
+  const existingCols = new Set((colsRes.results || []).map((c) => c.name));
+  const requiredCols: Array<[string, string]> = [
+    ["categoria", "TEXT DEFAULT 'Otro'"],
+    ["subcategoria", "TEXT"],
+    ["especialidad", "TEXT"],
+    ["estado_origen", "TEXT"],
+    ["municipio", "TEXT"],
+    ["tipo_perfil", "TEXT DEFAULT 'interno'"],
+    ["url_externa", "TEXT"],
+    ["directorio_activo", "INTEGER DEFAULT 0"],
+    ["destacado", "INTEGER DEFAULT 0"],
+    ["vigencia_directorio", "TEXT"],
+    ["payment_links_json", "TEXT DEFAULT '{}'"],
+  ];
+  for (const [col, def] of requiredCols) {
+    if (!existingCols.has(col)) {
+      await env.digital.prepare(`ALTER TABLE profiles ADD COLUMN ${col} ${def}`).run();
+    }
+  }
+
+  await env.digital
+    .prepare("INSERT OR IGNORE INTO directorio_config (id, modo_monetizacion) VALUES (1, 'gratuito')")
+    .run();
+
+  for (const cat of ["Música", "Entretenimiento", "Profesionistas y Oficios", "Otro"]) {
+    await env.digital
+      .prepare("INSERT OR IGNORE INTO directorio_banners (categoria, modo_respaldo) VALUES (?, 'digital_card')")
+      .bind(cat)
+      .run();
   }
 
   const defaultSettings: Array<[string, string]> = [
@@ -114,7 +144,7 @@ export async function initializeCloudflareResources(env: Env): Promise<{
         instagram: "",
         x: "",
         linkedin: "",
-        whatsapp: "525500000000",
+        whatsapp: "",
       }),
     ],
     ["legal_texts_json", JSON.stringify(DEFAULT_LEGAL_TEXTS)],
@@ -134,9 +164,7 @@ export async function initializeCloudflareResources(env: Env): Promise<{
 
   for (const slot of DEFAULT_AD_SLOTS) {
     await env.digital
-      .prepare(
-        "INSERT OR IGNORE INTO ad_slots (slot_id, placement, active, updated_at) VALUES (?, ?, 0, ?)"
-      )
+      .prepare("INSERT OR IGNORE INTO ad_slots (slot_id, placement, active, updated_at) VALUES (?, ?, 0, ?)")
       .bind(slot.slot_id, slot.placement, now)
       .run();
   }
@@ -150,13 +178,13 @@ export async function initializeCloudflareResources(env: Env): Promise<{
 
   await env.digital
     .prepare(
-      `INSERT OR IGNORE INTO courtesy_invites (code, label, days_valid, status, max_uses, uses_count, created_by_email, created_at)
-       VALUES ('CORTESIA-2X1-MES', 'Invitación Oficial 1 Mes Gratis Paquete Integral 2x1', 30, 'active', NULL, 0, 'system@waltermediastudio.com', ?)`
+      `INSERT INTO courtesy_invites (code, label, days_valid, status, max_uses, uses_count, created_by_email, created_at)
+       VALUES ('CORTESIA-2X1-MES', 'Invitación Oficial 40 Días Gratis Paquete Integral 2x1', 40, 'active', NULL, 0, 'system@waltermediastudio.com', ?)
+       ON CONFLICT(code) DO UPDATE SET days_valid = 40, label = 'Invitación Oficial 40 Días Gratis Paquete Integral 2x1'`
     )
     .bind(now)
     .run();
 
-  // Verificar y estructurar prefijos en Cloudflare R2 (env.card) sin sobrescribir objetos existentes
   const prefixes = ["branding/.keep", "profiles/.keep", "ads/.keep", "backups/.keep"];
   for (const key of prefixes) {
     const existing = await env.card.head(key);

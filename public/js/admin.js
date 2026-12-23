@@ -1,6 +1,14 @@
 (() => {
   const { el, clearNode, toast, api, copyText, compressImageCanvas, formatDate } = window.DCUtils;
 
+  const MX_STATES = [
+    "Aguascalientes", "Baja California", "Baja California Sur", "Campeche", "Chiapas",
+    "Chihuahua", "Ciudad de México", "Coahuila", "Colima", "Durango", "Estado de México",
+    "Guanajuato", "Guerrero", "Hidalgo", "Jalisco", "Michoacán", "Morelos", "Nayarit",
+    "Nuevo León", "Oaxaca", "Puebla", "Querétaro", "Quintana Roo", "San Luis Potosí",
+    "Sinaloa", "Sonora", "Tabasco", "Tamaulipas", "Tlaxcala", "Veracruz", "Yucatán", "Zacatecas",
+  ];
+
   let STATE = {
     summary: null,
     activeTab: "virtual",
@@ -10,8 +18,7 @@
     document.getElementById("modal-title").textContent = title;
     const body = document.getElementById("modal-body");
     clearNode(body);
-    const list = Array.isArray(contentNodes) ? contentNodes : [contentNodes];
-    list.forEach((n) => body.appendChild(n));
+    (Array.isArray(contentNodes) ? contentNodes : [contentNodes]).forEach((n) => body.appendChild(n));
     document.getElementById("modal-backdrop").hidden = false;
   }
 
@@ -152,7 +159,7 @@
       const fd = new FormData(ev.target);
       const payload = Object.fromEntries(fd.entries());
       await api("/api/admin/settings/socials", { method: "PUT", json: payload });
-      toast("Redes sociales y WhatsApp oficial actualizados.");
+      toast("Redes sociales y WhatsApp oficial guardados.");
     });
   }
 
@@ -177,22 +184,21 @@
       if (socialForm.elements[key]) socialForm.elements[key].value = data.socials?.[key] || "";
     }
 
-    renderScoreboard(data.global_scoreboard, data.counts);
+    renderScoreboard(data.global_scoreboard, data.counts, data.modo_monetizacion);
     await renderActiveTab();
     if (notify) toast("Datos actualizados desde Cloudflare D1.");
   }
 
-  function renderScoreboard(score, counts) {
+  function renderScoreboard(score, counts, modoDir) {
     const box = document.getElementById("global-scoreboard");
     clearNode(box);
     const items = [
       ["Total Global (Web + Tarjetas)", score.total_combined_visits || 0],
       ["Visitas Páginas Web", score.total_web_visits || 0],
-      ["Visitas Tarjetas y Llaveros", score.total_card_visits || 0],
-      ["Lecturas Físicas NFC (?origen=nfc)", score.total_nfc_taps || 0],
-      ["Visitas por Enlace / QR", score.total_link_qr_visits || 0],
-      ["Llaveros (Activos / Total)", `${counts.keychains_active || 0} / ${counts.keychains_total || 0}`],
-      ["Efectivo Llaveros Cobrado", `$${counts.keychains_cash_mxn || 0} MXN`],
+      ["Visitas Tarjetas Virtuales", score.total_card_visits || 0],
+      ["Descargas vCard", score.total_vcards || 0],
+      ["Directorio (Modo Actual)", modoDir === "pago" ? "Suscripción / Pago" : "Gratuito"],
+      ["Perfiles Externos Directorio", counts.external_count || 0],
       ["Denuncias Abiertas", counts.open_complaints || 0],
     ];
     items.forEach(([label, value]) => {
@@ -205,7 +211,7 @@
     });
   }
 
-  // Modal: Generar nueva tarjeta -> (1) Propias ilimitadas | (2) Cortesía 30 días sin NIP + QR
+  // Modal: Generar nueva tarjeta -> (1) Propias ilimitadas | (2) Prueba Gratuita 40 días sin NIP + QR
   function openGeneratorModal() {
     const ownForm = el("form", { className: "form-grid" }, [
       el("label", { className: "field", text: "Correo Gmail del titular" }, [
@@ -220,13 +226,11 @@
       el("label", { className: "field", text: "Teléfono E.164 (sin código)" }, [
         el("input", { name: "phone_number", type: "text", placeholder: "5512345678" }),
       ]),
-      el("label", { className: "field", text: "Modalidad" }, [
+      el("label", { className: "field", text: "Modalidad (Enlace y QR)" }, [
         el("select", { name: "modality" }, [
           el("option", { value: "virtual", text: "Tarjeta Virtual (365 días)" }),
-          el("option", { value: "nfc", text: "Tarjeta NFC (365 días)" }),
           el("option", { value: "web", text: "Página Web / Mini Sitio (365 días)" }),
           el("option", { value: "bundle_2x1_virtual", text: "Paquete Integral 2x1 (Web 365 + Virtual 395)" }),
-          el("option", { value: "bundle_2x1_nfc", text: "Paquete Integral 2x1 (Web 365 + NFC 395)" }),
         ]),
       ]),
       el("label", { className: "field", text: "Vigencia (días, defecto 365)" }, [
@@ -251,12 +255,18 @@
           ownResult.appendChild(
             el("div", { className: "row-wrap", style: "margin-top:0.5rem;" }, [
               el("span", { className: "badge badge-active", text: p.type }),
-              el("code", { text: p.nfc_url }),
+              el("code", { text: p.public_url }),
               el("button", {
                 className: "btn btn-sm",
                 type: "button",
-                text: "Copiar enlace NFC",
-                onClick: () => copyText(p.nfc_url, "URL NFC"),
+                text: "Copiar enlace",
+                onClick: () => copyText(p.public_url, "Enlace público"),
+              }),
+              el("a", {
+                className: "btn btn-sm btn-gold",
+                href: p.qr_url,
+                download: `qr-${p.slug}.svg`,
+                text: "QR SVG",
               }),
             ])
           );
@@ -272,12 +282,12 @@
     const courtesyBtn = el("button", {
       className: "btn btn-ok",
       type: "button",
-      text: "Generar Invitación Cortesía 30 días (Paquete 2x1 sin NIP + QR)",
+      text: "Generar Invitación Prueba Gratuita 40 días (Sin NIP + QR)",
       onClick: async () => {
         try {
           const res = await api("/api/admin/generate/courtesy", {
             method: "POST",
-            json: { label: "Cortesía Administrativa 30 días" },
+            json: { label: "Prueba Gratuita 40 días (Paquete 2x1 / Virtual / Web)" },
           });
           clearNode(courtesyResult);
           courtesyResult.appendChild(
@@ -287,32 +297,32 @@
                 el("button", {
                   className: "btn btn-sm",
                   type: "button",
-                  text: "Copiar enlace invitación",
-                  onClick: () => copyText(res.invite_url, "Cortesía 30 días"),
+                  text: "Copiar enlace 40 días",
+                  onClick: () => copyText(res.invite_url, "Prueba Gratuita 40 días"),
                 }),
                 el("a", {
                   className: "btn btn-sm btn-gold",
                   href: res.qr_endpoint,
-                  download: `qr-cortesia-${res.code}.svg`,
+                  download: `qr-cortesia-40d-${res.code}.svg`,
                   text: "Descargar QR SVG",
                 }),
               ]),
-              el("img", { src: res.qr_endpoint, alt: "QR Cortesía", style: "width:180px; border-radius:8px; background:#fff; padding:6px;" }),
+              el("img", { src: res.qr_endpoint, alt: "QR Cortesía 40 días", style: "width:180px; border-radius:8px; background:#fff; padding:6px;" }),
             ])
           );
-          toast("Enlace de cortesía generado.");
+          toast("Enlace de prueba gratuita de 40 días generado.");
         } catch (e) {
           toast(e.message);
         }
       },
     });
 
-    openModal("Generar nueva tarjeta", [
+    openModal("Generar nueva tarjeta (Enlaces y QR)", [
       el("h4", { style: "color:#d4af37;", text: "1) Tarjetas propias (ilimitadas sin NIP)" }),
       ownForm,
       ownResult,
       el("hr", { style: "border-color:rgba(212,175,55,0.25); margin:0.6rem 0;" }),
-      el("h4", { style: "color:#86efac;", text: "2) Tarjetas gratuitas (cortesía fija de 30 días sin NIP)" }),
+      el("h4", { style: "color:#86efac;", text: "2) Prueba gratuita / cortesía fija de 40 días sin NIP" }),
       courtesyBtn,
       courtesyResult,
     ]);
@@ -324,8 +334,8 @@
     container.appendChild(el("p", { style: "color:#a3a3ad;", text: "Cargando información desde Cloudflare D1..." }));
 
     try {
-      if (STATE.activeTab === "llavero") {
-        await renderKeychainTab(container);
+      if (STATE.activeTab === "directorio") {
+        await renderDirectoryTab(container);
       } else if (STATE.activeTab === "anuncios") {
         await renderAdsTab(container);
       } else if (STATE.activeTab === "gobernanza") {
@@ -339,7 +349,6 @@
     }
   }
 
-  // Bloque reutilizable de Tarifas MXN/USD + Generador de NIPs + Enlace de cobro PayPal (MP/Stripe futuros)
   function buildCommercialBar(modality, mxnKey, usdKey, nipModalities) {
     const prices = STATE.summary.prices;
     const priceForm = el("form", { className: "row-wrap", style: "margin-bottom:0.8rem;" }, [
@@ -395,29 +404,14 @@
       },
     });
 
-    const payEmail = el("input", { type: "email", placeholder: "Correo cliente para cobro PayPal...", style: "width:230px;" });
-    const sendPayBtn = el("button", {
-      className: "btn btn-sm btn-gold",
-      type: "button",
-      text: "Enviar enlace PayPal (D1)",
-      onClick: async () => {
-        if (!payEmail.value) return toast("Ingresa el correo del cliente.");
-        const res = await api("/api/admin/payments/link", {
-          method: "POST",
-          json: { gateway: "paypal", modality, customer_email: payEmail.value, currency: "USD" },
-        });
-        await copyText(res.payment_url, "Enlace PayPal");
-      },
-    });
-
     return el("div", { className: "card", style: "background:#0a0a0d; margin-bottom:1rem;" }, [
       priceForm,
-      el("div", { className: "row-wrap" }, [nipSelect, qtyInput, genNipBtn, payEmail, sendPayBtn]),
+      el("div", { className: "row-wrap" }, [nipSelect, qtyInput, genNipBtn]),
       nipOut,
     ]);
   }
 
-  // Pestañas 1 (Virtual), 2 (Tarjeta NFC), 4 (Páginas Web) y 5 (2x1 / Paquete Integral)
+  // Pestañas 1 (Virtual), 2 (Páginas Web) y 3 (2x1 / Paquete Integral)
   async function renderProfilesTab(container, tab) {
     const [{ items }, nipsRes] = await Promise.all([
       api(`/api/admin/profiles?tab=${encodeURIComponent(tab)}`),
@@ -427,22 +421,17 @@
 
     const cfgMap = {
       virtual: ["virtual", "virtual_mxn", "virtual_usd", [["virtual", "NIP Tarjeta Virtual (365d)"]]],
-      nfc: ["nfc", "nfc_mxn", "nfc_usd", [["nfc", "NIP Tarjeta NFC (365d)"]]],
       web: ["web", "web_mxn", "web_usd", [["web", "NIP Página Web (365d)"]]],
       bundle_2x1: [
         "bundle_2x1_virtual",
         "bundle_2x1_mxn",
         "bundle_2x1_usd",
-        [
-          ["bundle_2x1_virtual", "NIP 2x1 (Web 365 + Virtual 395)"],
-          ["bundle_2x1_nfc", "NIP 2x1 (Web 365 + NFC 395)"],
-        ],
+        [["bundle_2x1_virtual", "NIP 2x1 (Web 365 + Virtual 395)"]],
       ],
     };
     const [mod, mxnK, usdK, nipOpts] = cfgMap[tab];
     container.appendChild(buildCommercialBar(mod, mxnK, usdK, nipOpts));
 
-    // Control adicional exclusivo para pestaña 5: 2x1 / Paquete Integral (vigencia post-2028 e interruptor de exclusividad)
     if (tab === "bundle_2x1") {
       const p = STATE.summary.prices;
       const exclChk = el("input", { type: "checkbox", checked: p.promo_2x1_exclusive });
@@ -453,7 +442,7 @@
           el("div", { className: "row-wrap" }, [
             el("label", { className: "row-wrap" }, [actChk, el("span", { text: "Promoción 2x1 Activa" })]),
             el("label", { className: "row-wrap" }, [exclChk, el("span", { text: "Exclusividad Paquete 2x1" })]),
-            el("label", { className: "row-wrap" }, [el("span", { text: "Vigente hasta (>2028):" }), untilInput]),
+            el("label", { className: "row-wrap" }, [el("span", { text: "Vigente hasta:" }), untilInput]),
             el("button", {
               className: "btn btn-gold btn-sm",
               type: "button",
@@ -476,18 +465,10 @@
       );
     }
 
-    // Tabla de clientes/perfiles
     const tbody = el("tbody");
     if (items.length === 0) {
-      tbody.appendChild(el("tr", {}, [el("td", { colspan: "7", text: "Sin registros todavía en esta pestaña." })]));
+      tbody.appendChild(el("tr", {}, [el("td", { colspan: "6", text: "Sin registros todavía en esta pestaña." })]));
     } else {
-      // Agrupamos por usuario para la pestaña NFC para mostrar ambos botones de copia rápida (Web + Tarjeta) si existen
-      const byUser = new Map();
-      items.forEach((it) => {
-        if (!byUser.has(it.user_id)) byUser.set(it.user_id, []);
-        byUser.get(it.user_id).push(it);
-      });
-
       items.forEach((item) => {
         const badgeClass =
           item.status === "active"
@@ -496,106 +477,9 @@
             ? "badge-paused"
             : "badge-suspended";
 
-        const copyCell = el("div", { className: "row-wrap" });
-        if (tab === "nfc") {
-          // Pestaña 2. Tarjeta NFC: Botones de Copia Rápida Directa (SIN QR)
-          const userPeers = byUser.get(item.user_id) || [];
-          const webPeer = userPeers.find((p) => p.profile_type === "web");
-          const webNfcUrl = webPeer
-            ? webPeer.nfc_url
-            : `${STATE.summary.urls.public}/${item.slug}-web?origen=nfc`;
-
-          copyCell.appendChild(
-            el("button", {
-              className: "btn btn-gold btn-sm",
-              type: "button",
-              text: "NFC (Página web)",
-              onClick: () => copyText(webNfcUrl, "NFC Página Web"),
-            })
-          );
-          copyCell.appendChild(
-            el("button", {
-              className: "btn btn-ok btn-sm",
-              type: "button",
-              text: "NFC (Tarjeta de presentación virtual)",
-              onClick: () => copyText(item.nfc_url, "NFC Tarjeta Virtual"),
-            })
-          );
-        } else {
-          copyCell.appendChild(
-            el("a", {
-              className: "btn btn-sm",
-              href: item.public_url,
-              target: "_blank",
-              rel: "noopener",
-              text: `/${item.slug}`,
-            })
-          );
-          copyCell.appendChild(
-            el("a", {
-              className: "btn btn-sm",
-              href: `/api/admin/qr?url=${encodeURIComponent(item.public_url)}`,
-              download: `qr-${item.slug}.svg`,
-              text: "QR SVG",
-            })
-          );
-        }
-
         const waUrl = item.phone_number
           ? `https://wa.me/${item.phone_country_code || "52"}${item.phone_number}`
           : null;
-
-        const actionsCell = el("div", { className: "row-wrap" }, [
-          el("button", {
-            className: "btn btn-sm",
-            type: "button",
-            text: "Informe",
-            onClick: () => openClientMetricsModal(item),
-          }),
-          item.soft_delete_count > 0
-            ? el("button", {
-                className: "btn btn-warn btn-sm",
-                type: "button",
-                text: `Respaldo (${item.soft_delete_count})`,
-                onClick: () => openSoftDeleteBackupsModal(item),
-              })
-            : null,
-          waUrl
-            ? el("a", { className: "btn btn-ok btn-sm", href: waUrl, target: "_blank", rel: "noopener", text: "WhatsApp" })
-            : null,
-          el("button", {
-            className: "btn btn-warn btn-sm",
-            type: "button",
-            text: item.status === "paused" ? "Reactivar" : "Pausar",
-            onClick: async () => {
-              await api(`/api/admin/profiles/${item.id}/action`, {
-                method: "POST",
-                json: { action: item.status === "paused" ? "activate" : "pause" },
-              });
-              toast("Estado actualizado.");
-              renderActiveTab();
-            },
-          }),
-          el("button", {
-            className: "btn btn-danger btn-sm",
-            type: "button",
-            text: "Suspender",
-            onClick: async () => {
-              await api(`/api/admin/profiles/${item.id}/action`, {
-                method: "POST",
-                json: { action: "suspend" },
-              });
-              toast("Servicio suspendido.");
-              renderActiveTab();
-            },
-          }),
-          el("button", {
-            className: "btn btn-danger btn-sm",
-            type: "button",
-            text: "Eliminar",
-            onClick: () => confirmDeleteProfile(item),
-          }),
-        ]);
 
         tbody.appendChild(
           el("tr", {}, [
@@ -605,15 +489,55 @@
             ]),
             el("td", {}, [
               el("span", { className: `badge ${badgeClass}`, text: item.status }),
-              el("div", { style: "font-size:0.75rem; color:#a3a3ad;", text: `${item.profile_type} • Strikes: ${item.strikes_count}/3` }),
+              el("div", {
+                style: "font-size:0.75rem; color:#a3a3ad;",
+                text: `${item.profile_type}${item.is_courtesy ? " (Prueba 40d)" : ""} • Strikes: ${item.strikes_count}/3`,
+              }),
             ]),
-            el("td", {}, [copyCell]),
             el("td", {}, [
-              el("div", { text: `Total: ${item.total_visits}` }),
-              el("small", { style: "color:#86efac;", text: `NFC: ${item.nfc_taps} | Enlace/QR: ${item.visits_link_qr}` }),
+              el("div", { className: "row-wrap" }, [
+                el("a", { className: "btn btn-sm", href: item.public_url, target: "_blank", rel: "noopener", text: `/${item.slug}` }),
+                el("button", { className: "btn btn-sm", type: "button", text: "Copiar", onClick: () => copyText(item.public_url, "Enlace") }),
+                el("a", { className: "btn btn-sm btn-gold", href: `/api/admin/qr?url=${encodeURIComponent(item.public_url)}`, download: `qr-${item.slug}.svg`, text: "QR SVG" }),
+              ]),
+            ]),
+            el("td", {}, [
+              el("div", { text: `Visitas: ${item.total_visits}` }),
+              el("small", { style: "color:#a3a3ad;", text: `vCard: ${item.vcard_downloads || 0}` }),
             ]),
             el("td", { text: formatDate(item.expires_at) }),
-            el("td", {}, [actionsCell]),
+            el("td", {}, [
+              el("div", { className: "row-wrap" }, [
+                item.soft_delete_count > 0
+                  ? el("button", { className: "btn btn-warn btn-sm", type: "button", text: `Respaldo (${item.soft_delete_count})`, onClick: () => openSoftDeleteBackupsModal(item) })
+                  : null,
+                waUrl
+                  ? el("a", { className: "btn btn-ok btn-sm", href: waUrl, target: "_blank", rel: "noopener", text: "WhatsApp" })
+                  : null,
+                el("button", {
+                  className: "btn btn-warn btn-sm",
+                  type: "button",
+                  text: item.status === "paused" ? "Reactivar" : "Pausar",
+                  onClick: async () => {
+                    await api(`/api/admin/profiles/${item.id}/action`, {
+                      method: "POST",
+                      json: { action: item.status === "paused" ? "activate" : "pause" },
+                    });
+                    renderActiveTab();
+                  },
+                }),
+                el("button", {
+                  className: "btn btn-danger btn-sm",
+                  type: "button",
+                  text: "Suspender",
+                  onClick: async () => {
+                    await api(`/api/admin/profiles/${item.id}/action`, { method: "POST", json: { action: "suspend" } });
+                    renderActiveTab();
+                  },
+                }),
+                el("button", { className: "btn btn-danger btn-sm", type: "button", text: "Eliminar", onClick: () => confirmDeleteProfile(item) }),
+              ]),
+            ]),
           ])
         );
       });
@@ -626,10 +550,10 @@
             el("tr", {}, [
               el("th", { text: "Cliente / Titular" }),
               el("th", { text: "Estado / Tipo" }),
-              el("th", { text: tab === "nfc" ? "Copia Rápida NFC (Sin QR)" : "URL / QR" }),
-              el("th", { text: "Métricas (NFC vs QR)" }),
+              el("th", { text: "Enlace y Código QR" }),
+              el("th", { text: "Métricas" }),
               el("th", { text: "Vencimiento" }),
-              el("th", { text: "Controles Exclusivos" }),
+              el("th", { text: "Controles" }),
             ]),
           ]),
           tbody,
@@ -637,7 +561,6 @@
       ])
     );
 
-    // Listado compacto de NIPs recientes
     const relevantNips = (nipsRes.items || []).slice(0, 12);
     if (relevantNips.length > 0) {
       container.appendChild(el("h4", { className: "card-title", style: "margin-top:1.2rem;", text: "NIPs Recientes" }));
@@ -658,31 +581,303 @@
     }
   }
 
-  function openClientMetricsModal(item) {
-    openModal(`Informe Individual de Métricas — ${item.public_alias || item.slug}`, [
-      el("div", { className: "scoreboard-grid" }, [
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Visitas Totales" }),
-          el("span", { className: "stat-value", text: String(item.total_visits) }),
+  // PESTAÑA 4: DIRECTORIO (Monetización Global, Perfiles Internos, Alta Rápida Externos y 4 Banners por Categoría)
+  async function renderDirectoryTab(container) {
+    const data = await api("/api/admin/directory");
+    clearNode(container);
+
+    // 1. Control global de monetización (Gratuito vs Suscripción / Pago) sin borrar configuraciones individuales
+    const modoSel = el("select", { style: "max-width:340px;" }, [
+      el("option", { value: "gratuito", selected: data.config.modo_monetizacion !== "pago", text: "Modo Gratuito (clientes internos con estrellas activas aparecen automáticamente)" }),
+      el("option", { value: "pago", selected: data.config.modo_monetizacion === "pago", text: "Modo Suscripción / Pago (solo perfiles con directorio_activo = 1 y vigencia activa)" }),
+    ]);
+
+    container.appendChild(
+      el("div", { className: "card", style: "background:#0a0a0d; margin-bottom:1rem;" }, [
+        el("h3", { className: "card-title", text: "Control Global de Monetización del Directorio (/directorio)" }),
+        el("p", { style: "font-size:0.84rem; color:#a3a3ad; margin-bottom:0.7rem;", text: "Alternar entre Modo Gratuito y Modo Pago conserva intactas todas las vigencias y configuraciones individuales." }),
+        el("div", { className: "row-wrap" }, [
+          modoSel,
+          el("button", {
+            className: "btn btn-gold",
+            type: "button",
+            text: "Guardar Modo",
+            onClick: async () => {
+              await api("/api/admin/directory/config", { method: "PUT", json: { modo_monetizacion: modoSel.value } });
+              toast(`Modo del Directorio actualizado a: ${modoSel.value.toUpperCase()}`);
+              loadSummary(false);
+            },
+          }),
+          el("a", { className: "btn btn-sm", href: `${STATE.summary.urls.public}/directorio`, target: "_blank", rel: "noopener", text: "Abrir /directorio" }),
         ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Lecturas Físicas NFC" }),
-          el("span", { className: "stat-value", text: String(item.nfc_taps) }),
-        ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Visitas Enlace / QR" }),
-          el("span", { className: "stat-value", text: String(item.visits_link_qr) }),
-        ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Descargas vCard" }),
-          el("span", { className: "stat-value", text: String(item.vcard_downloads || 0) }),
+      ])
+    );
+
+    // 2. Alta rápida de clientes externos
+    const extForm = el("form", { className: "card form-grid", style: "background:#0a0a0d; margin-bottom:1rem;" }, [
+      el("h3", { className: "card-title", style: "grid-column:1/-1; margin:0;", text: "Alta Rápida de Cliente Externo en /directorio" }),
+      el("label", { className: "field", text: "Nombre comercial *" }, [
+        el("input", { name: "nombre_comercial", type: "text", required: true, placeholder: "Ej. Mariachi Sol de México" }),
+      ]),
+      el("label", { className: "field", text: "Categoría *" }, [
+        el("select", { name: "categoria", required: true }, [
+          el("option", { value: "Música y Entretenimiento", text: "Música y Entretenimiento" }),
+          el("option", { value: "Profesionistas y Oficios", text: "Profesionistas y Oficios" }),
+          el("option", { value: "Otro", text: "Otro" }),
         ]),
       ]),
-      el("p", {
-        style: "font-size:0.85rem; color:#a3a3ad;",
-        text: `Vencimientos independientes — Web: ${formatDate(item.vencimiento_web)} | Tarjeta: ${formatDate(item.vencimiento_tarjeta)} | NFC: ${formatDate(item.vencimiento_nfc)} | Llavero: ${formatDate(item.vencimiento_llavero)}`,
-      }),
+      el("label", { className: "field", text: "Subcategoría (Filtro rápido)" }, [
+        el("select", { name: "subcategoria" }, [
+          el("option", { value: "", text: "-- Opcional --" }),
+          el("option", { value: "Música", text: "Música" }),
+          el("option", { value: "Entretenimiento", text: "Entretenimiento" }),
+          el("option", { value: "Profesionistas", text: "Profesionistas" }),
+          el("option", { value: "Oficios", text: "Oficios" }),
+        ]),
+      ]),
+      el("label", { className: "field", text: "Especialidad / Oficio" }, [
+        el("input", { name: "especialidad", type: "text", placeholder: "Ej. Grupos y Bandas, Electricista, Médico..." }),
+      ]),
+      el("label", { className: "field", text: "Estado de origen" }, [
+        el("select", { name: "estado_origen" }, [
+          el("option", { value: "", text: "-- Seleccionar Estado --" }),
+          ...MX_STATES.map((st) => el("option", { value: st, text: st })),
+        ]),
+      ]),
+      el("label", { className: "field", text: "Municipio (opcional — sin colonia)" }, [
+        el("input", { name: "municipio", type: "text", placeholder: "Ej. Guadalajara" }),
+      ]),
+      el("label", { className: "field", text: "URL Externa (Sitio / Red del cliente) *" }, [
+        el("input", { name: "url_externa", type: "url", required: true, placeholder: "https://ejemplo.com" }),
+      ]),
+      el("label", { className: "field", text: "WhatsApp del proveedor (opcional, sin +)" }, [
+        el("input", { name: "whatsapp_number", type: "text", placeholder: "5512345678" }),
+      ]),
+      el("label", { className: "field", text: "Vigencia en Directorio" }, [
+        el("input", { name: "vigencia_directorio", type: "date", value: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10) }),
+      ]),
+      el("label", { className: "field", text: "Foto o Logo (<1 MB)" }, [
+        el("input", { name: "photo_file", type: "file", accept: "image/webp,image/jpeg,image/png" }),
+      ]),
+      el("label", { className: "field", style: "grid-column:1/-1;", text: "Descripción breve (máx. 160 caracteres)" }, [
+        el("input", { name: "descripcion", type: "text", maxlength: "160", placeholder: "Resumen breve de los servicios que ofrece..." }),
+      ]),
+      el("label", { className: "row-wrap" }, [
+        el("input", { name: "destacado", type: "checkbox" }),
+        el("span", { text: "Perfil Destacado (aparece primero)" }),
+      ]),
+      el("div", { style: "grid-column:1/-1;" }, [
+        el("button", { className: "btn btn-gold", type: "submit", text: "Guardar Cliente Externo" }),
+      ]),
     ]);
+
+    extForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        const fd = new FormData();
+        for (const k of ["nombre_comercial", "categoria", "subcategoria", "especialidad", "estado_origen", "municipio", "url_externa", "whatsapp_number", "vigencia_directorio", "descripcion"]) {
+          fd.append(k, extForm.elements[k].value);
+        }
+        fd.append("destacado", extForm.elements.destacado.checked ? "1" : "0");
+        const rawFile = extForm.elements.photo_file.files?.[0];
+        if (rawFile) {
+          const comp = await compressImageCanvas(rawFile, 1200);
+          fd.append("file", comp);
+        }
+        await api("/api/admin/directory/external", { method: "POST", formData: fd });
+        toast("Cliente externo agregado al Directorio Público.");
+        renderActiveTab();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    container.appendChild(extForm);
+
+    // 3. Gestión de perfiles internos y externos en el Directorio (búsqueda + edición en línea)
+    const searchInput = el("input", { type: "text", placeholder: "Buscar por nombre, correo, categoría, estado o municipio...", style: "max-width:420px; margin-bottom:0.7rem;" });
+    const tableWrap = el("div", { className: "table-wrap" });
+
+    const renderDirRows = (query) => {
+      clearNode(tableWrap);
+      const q = (query || "").toLowerCase();
+      const filtered = (data.profiles || []).filter((p) => {
+        if (!q) return true;
+        return `${p.public_alias || ""} ${p.legal_full_name || ""} ${p.email || ""} ${p.categoria || ""} ${p.estado_origen || ""} ${p.municipio || ""}`.toLowerCase().includes(q);
+      });
+
+      const tbody = el("tbody");
+      filtered.forEach((p) => {
+        const catSel = el("select", {}, [
+          "Música y Entretenimiento",
+          "Profesionistas y Oficios",
+          "Otro",
+        ].map((c) => el("option", { value: c, selected: p.categoria === c, text: c })));
+
+        const subSel = el("select", {}, [
+          ["", "--"],
+          ["Música", "Música"],
+          ["Entretenimiento", "Entretenimiento"],
+          ["Profesionistas", "Profesionistas"],
+          ["Oficios", "Oficios"],
+        ].map(([v, t]) => el("option", { value: v, selected: (p.subcategoria || "") === v, text: t })));
+
+        const espInp = el("input", { type: "text", value: p.especialidad || "", placeholder: "Especialidad/Oficio", style: "min-width:120px;" });
+        const estSel = el("select", {}, [
+          el("option", { value: "", text: "-- Estado --" }),
+          ...MX_STATES.map((st) => el("option", { value: st, selected: p.estado_origen === st, text: st })),
+        ]);
+        const munInp = el("input", { type: "text", value: p.municipio || "", placeholder: "Municipio", style: "min-width:110px;" });
+        const vigInp = el("input", { type: "date", value: (p.vigencia_directorio || "").slice(0, 10), style: "min-width:135px;" });
+        const actChk = el("input", { type: "checkbox", checked: Number(p.directorio_activo) === 1 });
+        const destChk = el("input", { type: "checkbox", checked: Number(p.destacado) === 1 });
+
+        tbody.appendChild(
+          el("tr", {}, [
+            el("td", {}, [
+              el("strong", { text: p.public_alias || p.legal_full_name || p.slug }),
+              el("div", { style: "font-size:0.75rem; color:#a3a3ad;", text: `${p.tipo_perfil.toUpperCase()} • ${p.profile_type} • Estrellas: ${p.reviews_enabled ? "Sí" : "No"}` }),
+            ]),
+            el("td", {}, [catSel, el("div", { style: "margin-top:0.3rem;" }, [subSel]), el("div", { style: "margin-top:0.3rem;" }, [espInp])]),
+            el("td", {}, [estSel, el("div", { style: "margin-top:0.3rem;" }, [munInp])]),
+            el("td", {}, [
+              el("label", { className: "row-wrap" }, [actChk, el("span", { text: "Activo" })]),
+              el("label", { className: "row-wrap" }, [destChk, el("span", { text: "Destacado" })]),
+              el("div", { style: "margin-top:0.3rem;" }, [vigInp]),
+            ]),
+            el("td", {}, [
+              el("div", { className: "row-wrap" }, [
+                el("button", {
+                  className: "btn btn-gold btn-sm",
+                  type: "button",
+                  text: "Guardar",
+                  onClick: async () => {
+                    await api(`/api/admin/directory/profiles/${p.id}`, {
+                      method: "PUT",
+                      json: {
+                        categoria: catSel.value,
+                        subcategoria: subSel.value,
+                        especialidad: espInp.value,
+                        estado_origen: estSel.value,
+                        municipio: munInp.value,
+                        vigencia_directorio: vigInp.value,
+                        directorio_activo: actChk.checked,
+                        destacado: destChk.checked,
+                      },
+                    });
+                    toast("Perfil actualizado en el Directorio.");
+                  },
+                }),
+                p.tipo_perfil === "externo"
+                  ? el("button", {
+                      className: "btn btn-danger btn-sm",
+                      type: "button",
+                      text: "Eliminar",
+                      onClick: async () => {
+                        await api(`/api/admin/directory/external/${p.id}`, { method: "DELETE" });
+                        toast("Cliente externo eliminado.");
+                        renderActiveTab();
+                      },
+                    })
+                  : null,
+              ]),
+            ]),
+          ])
+        );
+      });
+
+      tableWrap.appendChild(
+        el("table", {}, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Perfil / Tipo" }),
+              el("th", { text: "Categoría / Subcat. / Especialidad" }),
+              el("th", { text: "Estado / Municipio" }),
+              el("th", { text: "Visibilidad / Vigencia" }),
+              el("th", { text: "Acción" }),
+            ]),
+          ]),
+          tbody,
+        ])
+      );
+    };
+
+    searchInput.addEventListener("input", () => renderDirRows(searchInput.value));
+    renderDirRows("");
+
+    container.appendChild(
+      el("div", { className: "card", style: "background:#0a0a0d; margin-bottom:1rem;" }, [
+        el("h3", { className: "card-title", text: "Gestión de Perfiles Internos y Externos en /directorio" }),
+        searchInput,
+        tableWrap,
+      ])
+    );
+
+    // 4. Banners publicitarios (800x200 px) independientes por categoría de Directorio
+    container.appendChild(el("h3", { className: "card-title", text: "Banners Publicitarios de /directorio (800×200 px por Categoría)" }));
+    const bannerGrid = el("div", { className: "global-controls-grid" });
+    (data.banners || []).forEach((b) => {
+      const form = el("form", { className: "card", style: "background:#0a0a0d; display:flex; flex-direction:column; gap:0.55rem;" }, [
+        el("h4", { className: "card-title", style: "margin:0;", text: `Banner: ${b.categoria}` }),
+        b.imagen_url
+          ? el("img", { src: b.imagen_url, alt: b.categoria, className: "banner-preview" })
+          : el("small", { style: "color:#a3a3ad;", text: "Sin imagen cargada aún." }),
+        el("label", { className: "field", text: "URL destino" }, [
+          el("input", { name: "enlace_destino", type: "url", value: b.enlace_destino || "", placeholder: "https://..." }),
+        ]),
+        el("label", { className: "field", text: "Vigencia (YYYY-MM-DD)" }, [
+          el("input", { name: "vigencia", type: "date", value: (b.vigencia || "").slice(0, 10) }),
+        ]),
+        el("label", { className: "field", text: "Modo de respaldo al vencer o inactivo" }, [
+          el("select", { name: "modo_respaldo" }, [
+            el("option", { value: "digital_card", selected: b.modo_respaldo !== "oculto", text: "digital_card (Mostrar banner institucional DIGITAL CARD)" }),
+            el("option", { value: "oculto", selected: b.modo_respaldo === "oculto", text: "oculto (Colapsar espacio sin dejar huecos)" }),
+          ]),
+        ]),
+        el("label", { className: "row-wrap" }, [
+          el("input", { name: "activo", type: "checkbox", checked: Number(b.activo) === 1 }),
+          el("span", { text: "Banner Activo" }),
+        ]),
+        el("div", { className: "row-wrap" }, [
+          el("button", { className: "btn btn-gold btn-sm", type: "submit", text: "Guardar Banner" }),
+          el("label", { className: "btn btn-sm" }, [
+            "Subir 800×200 (<1 MB)",
+            el("input", {
+              type: "file",
+              accept: "image/webp,image/jpeg,image/png",
+              hidden: true,
+              onChange: async (ev) => {
+                const f = ev.target.files?.[0];
+                if (!f) return;
+                const comp = await compressImageCanvas(f, 1200);
+                const fd = new FormData();
+                fd.append("file", comp);
+                await api(`/api/admin/directory/banners/${encodeURIComponent(b.categoria)}/image`, { method: "POST", formData: fd });
+                toast(`Imagen de banner ${b.categoria} guardada.`);
+                renderActiveTab();
+              },
+            }),
+          ]),
+        ]),
+      ]);
+
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        await api(`/api/admin/directory/banners/${encodeURIComponent(b.categoria)}`, {
+          method: "PUT",
+          json: {
+            enlace_destino: fd.get("enlace_destino"),
+            vigencia: fd.get("vigencia"),
+            modo_respaldo: fd.get("modo_respaldo"),
+            activo: form.elements.activo.checked,
+          },
+        });
+        toast(`Banner ${b.categoria} actualizado.`);
+      });
+
+      bannerGrid.appendChild(form);
+    });
+    container.appendChild(bannerGrid);
   }
 
   async function openSoftDeleteBackupsModal(item) {
@@ -731,174 +926,7 @@
     ]);
   }
 
-  // PESTAÑA 3: LLAVERO (Pregrabados, Contabilidad Efectivo, Tarifas MXN/USD y NIPs de Renovación)
-  async function renderKeychainTab(container) {
-    const data = await api("/api/admin/keychains");
-    clearNode(container);
-
-    container.appendChild(
-      buildCommercialBar("llavero", "llavero_mxn", "llavero_usd", [["llavero_renewal", "NIP Renovación Llavero (365d)"]])
-    );
-
-    // Corte contable de llaveros entregados en efectivo
-    const acc = data.accounting || {};
-    container.appendChild(
-      el("div", { className: "scoreboard-grid", style: "margin-bottom:1rem;" }, [
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Llaveros Disponibles" }),
-          el("span", { className: "stat-value", text: String(acc.disponibles || 0) }),
-        ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Llaveros Activados" }),
-          el("span", { className: "stat-value", text: String(acc.activados || 0) }),
-        ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Cobrados en Efectivo" }),
-          el("span", { className: "stat-value", text: `${acc.cobrados_efectivo_count || 0} ($${acc.total_efectivo_mxn || 0} MXN)` }),
-        ]),
-        el("div", { className: "stat-box" }, [
-          el("span", { className: "stat-label", text: "Cobrado PayPal" }),
-          el("span", { className: "stat-value", text: `$${acc.total_paypal_usd || 0} USD` }),
-        ]),
-      ])
-    );
-
-    // Generador en lote de URLs únicas de llavero listas para grabar con Read-Only Lock
-    const qtyInput = el("input", { type: "number", value: "5", min: "1", max: "100", style: "width:90px;" });
-    const batchInput = el("input", { type: "text", placeholder: "Nombre del lote (ej. Lote-Expo-Dic)", style: "width:240px;" });
-    const genBtn = el("button", {
-      className: "btn btn-gold",
-      type: "button",
-      text: "Generar Lote de Enlaces Llavero NFC",
-      onClick: async () => {
-        const res = await api("/api/admin/keychains/generate", {
-          method: "POST",
-          json: { quantity: Number(qtyInput.value || 1), batch_label: batchInput.value },
-        });
-        toast(`${res.generated.length} enlaces de llavero generados listos para grabar.`);
-        renderActiveTab();
-      },
-    });
-    container.appendChild(
-      el("div", { className: "row-wrap", style: "margin-bottom:1rem;" }, [qtyInput, batchInput, genBtn])
-    );
-
-    const tbody = el("tbody");
-    (data.items || []).forEach((k) => {
-      const statusBadge =
-        k.status === "disponible"
-          ? "badge-available"
-          : k.status === "activado"
-          ? "badge-active"
-          : k.status === "en_pausa"
-          ? "badge-paused"
-          : "badge-suspended";
-
-      tbody.appendChild(
-        el("tr", {}, [
-          el("td", {}, [
-            el("code", { text: k.token }),
-            el("div", { style: "font-size:0.75rem; color:#a3a3ad;", text: k.batch_label || "" }),
-          ]),
-          el("td", {}, [
-            el("span", { className: `badge ${statusBadge}`, text: k.status }),
-            el("div", { style: "font-size:0.75rem; color:#a3a3ad;", text: k.owner_email || "Sin reclamar" }),
-          ]),
-          el("td", {}, [
-            el("button", {
-              className: "btn btn-gold btn-sm",
-              type: "button",
-              text: "Copiar URL Llavero NFC",
-              onClick: () => copyText(k.nfc_url, "URL Llavero NFC"),
-            }),
-          ]),
-          el("td", {}, [
-            el("div", { text: `Toques NFC: ${k.total_nfc_taps || 0}` }),
-            el("small", { style: "color:#a3a3ad;", text: `Vence: ${formatDate(k.vencimiento_llavero)}` }),
-          ]),
-          el("td", {}, [
-            el("span", { className: "badge", text: k.payment_status }),
-            k.payment_status === "pendiente"
-              ? el("button", {
-                  className: "btn btn-ok btn-sm",
-                  type: "button",
-                  style: "margin-left:0.4rem;",
-                  text: "Marcar Cobrado Efectivo",
-                  onClick: async () => {
-                    await api(`/api/admin/keychains/${k.token}/cash`, {
-                      method: "POST",
-                      json: { payment_status: "cobrado_efectivo" },
-                    });
-                    toast("Cobro en efectivo registrado.");
-                    renderActiveTab();
-                  },
-                })
-              : null,
-          ]),
-          el("td", {}, [
-            el("div", { className: "row-wrap" }, [
-              el("button", {
-                className: "btn btn-warn btn-sm",
-                type: "button",
-                text: k.status === "en_pausa" ? "Reactivar" : "Pausar",
-                onClick: async () => {
-                  await api(`/api/admin/keychains/${k.token}/action`, {
-                    method: "POST",
-                    json: { action: k.status === "en_pausa" ? "activate" : "pause" },
-                  });
-                  renderActiveTab();
-                },
-              }),
-              el("button", {
-                className: "btn btn-danger btn-sm",
-                type: "button",
-                text: "Suspender",
-                onClick: async () => {
-                  await api(`/api/admin/keychains/${k.token}/action`, {
-                    method: "POST",
-                    json: { action: "suspend" },
-                  });
-                  renderActiveTab();
-                },
-              }),
-              el("button", {
-                className: "btn btn-danger btn-sm",
-                type: "button",
-                text: "Eliminar",
-                onClick: async () => {
-                  await api(`/api/admin/keychains/${k.token}/action`, {
-                    method: "POST",
-                    json: { action: "delete" },
-                  });
-                  renderActiveTab();
-                },
-              }),
-            ]),
-          ]),
-        ])
-      );
-    });
-
-    container.appendChild(
-      el("div", { className: "table-wrap" }, [
-        el("table", {}, [
-          el("thead", {}, [
-            el("tr", {}, [
-              el("th", { text: "Token / Lote" }),
-              el("th", { text: "Estado / Titular" }),
-              el("th", { text: "URL Pregrabada NDEF" }),
-              el("th", { text: "Métricas / Vigencia" }),
-              el("th", { text: "Contabilidad" }),
-              el("th", { text: "Controles" }),
-            ]),
-          ]),
-          tbody,
-        ]),
-      ])
-    );
-  }
-
-  // PESTAÑA 6: ANUNCIOS (4 Espacios 800x200 px)
+  // PESTAÑA 5: ANUNCIOS GENERALES (4 Espacios 800x200 px)
   async function renderAdsTab(container) {
     const data = await api("/api/admin/ads");
     clearNode(container);
@@ -909,7 +937,7 @@
         el("h4", { className: "card-title", text: slot.placement }),
         slot.image_r2_key
           ? el("img", { src: `/media/${encodeURIComponent(slot.image_r2_key)}`, alt: slot.placement, className: "banner-preview" })
-          : el("small", { style: "color:#a3a3ad;", text: "Sin patrocinador activo — se mostrará banner de respaldo DIGITAL CARD." }),
+          : el("small", { style: "color:#a3a3ad;", text: "Sin patrocinador activo." }),
         el("label", { className: "field", text: "Patrocinador" }, [
           el("input", { name: "advertiser_name", type: "text", value: slot.advertiser_name || "" }),
         ]),
@@ -975,49 +1003,10 @@
 
       grid.appendChild(form);
     });
-
     container.appendChild(grid);
-
-    if ((data.requests || []).length > 0) {
-      container.appendChild(el("h4", { className: "card-title", style: "margin-top:1.2rem;", text: "Solicitudes de Anuncios de Clientes" }));
-      const reqList = el("div", { style: "display:flex; flex-direction:column; gap:0.5rem;" });
-      data.requests.forEach((r) => {
-        reqList.appendChild(
-          el("div", { className: "card row-wrap", style: "justify-content:space-between; background:#09090b;" }, [
-            el("div", {}, [
-              el("strong", { text: `${r.email} — ${r.slot_id} (${r.package_months} mes/es desde ${r.start_month_year})` }),
-              el("div", { style: "font-size:0.8rem; color:#a3a3ad;", text: `URL: ${r.target_url} | Estado: ${r.status}` }),
-            ]),
-            r.status === "pending"
-              ? el("div", { className: "row-wrap" }, [
-                  el("button", {
-                    className: "btn btn-ok btn-sm",
-                    type: "button",
-                    text: "Aprobar",
-                    onClick: async () => {
-                      await api(`/api/admin/ads/requests/${r.id}/decision`, { method: "POST", json: { decision: "approved" } });
-                      renderActiveTab();
-                    },
-                  }),
-                  el("button", {
-                    className: "btn btn-danger btn-sm",
-                    type: "button",
-                    text: "Rechazar",
-                    onClick: async () => {
-                      await api(`/api/admin/ads/requests/${r.id}/decision`, { method: "POST", json: { decision: "rejected" } });
-                      renderActiveTab();
-                    },
-                  }),
-                ])
-              : null,
-          ])
-        );
-      });
-      container.appendChild(reqList);
-    }
   }
 
-  // GOBERNANZA, PASARELAS (PayPal activo / MP & Stripe futuros), DENUNCIAS, 3 STRIKES, LISTA NEGRA Y LEGALES
+  // PESTAÑA 6: GOBERNANZA, PASARELAS (PayPal / Mercado Pago / Stripe con visibilidad condicional), DENUNCIAS Y LEGALES
   async function renderGovernanceTab(container) {
     const [complaintsRes, profRes] = await Promise.all([
       api("/api/admin/complaints"),
@@ -1025,33 +1014,38 @@
     ]);
     clearNode(container);
 
-    // 1. Configuración de Pasarelas de Pago (Estándar Red Promotor)
     const gw = STATE.summary.gateways;
     const gwForm = el("form", { className: "card form-grid", style: "background:#0a0a0d; margin-bottom:1rem;" }, [
-      el("h4", { className: "card-title", style: "grid-column:1/-1; margin:0;", text: "Pasarelas de Pago (Red Promotor: PayPal Activo / Mercado Pago y Stripe Futuros)" }),
+      el("h4", { className: "card-title", style: "grid-column:1/-1; margin:0;", text: "Pasarelas de Pago de la Plataforma (Ocultas en portada/cliente si están desactivadas o vacías)" }),
       el("label", { className: "field", text: "Usuario PayPal.me" }, [
-        el("input", { name: "paypal_me_handle", type: "text", value: gw.paypal_me_handle || "" }),
+        el("input", { name: "paypal_me_handle", type: "text", value: gw.paypal_me_handle || "", placeholder: "ej. waltermediastudio" }),
       ]),
       el("label", { className: "field", text: "Correo PayPal Negocio" }, [
         el("input", { name: "paypal_business_email", type: "email", value: gw.paypal_business_email || "" }),
+      ]),
+      el("label", { className: "field", text: "Enlace de cobro Mercado Pago (MX)" }, [
+        el("input", { name: "mercadopago_link", type: "url", value: gw.mercadopago_link || "", placeholder: "https://mpago.la/..." }),
+      ]),
+      el("label", { className: "field", text: "Enlace de cobro Stripe (Internacional)" }, [
+        el("input", { name: "stripe_link", type: "url", value: gw.stripe_link || "", placeholder: "https://buy.stripe.com/..." }),
       ]),
       el("label", { className: "field", style: "grid-column:1/-1;", text: "Leyenda conversión divisa PayPal (USD)" }, [
         el("textarea", { name: "paypal_currency_note", rows: "2", text: gw.paypal_currency_note || "" }),
       ]),
       el("label", { className: "row-wrap" }, [
         el("input", { name: "paypal_active", type: "checkbox", checked: Boolean(gw.paypal_active) }),
-        el("span", { text: "PayPal Activo" }),
+        el("span", { text: "Activar PayPal" }),
       ]),
       el("label", { className: "row-wrap" }, [
         el("input", { name: "mercadopago_enabled", type: "checkbox", checked: Boolean(gw.mercadopago_enabled) }),
-        el("span", { text: "Mercado Pago (Integración Futura MX)" }),
+        el("span", { text: "Activar Mercado Pago" }),
       ]),
       el("label", { className: "row-wrap" }, [
         el("input", { name: "stripe_enabled", type: "checkbox", checked: Boolean(gw.stripe_enabled) }),
-        el("span", { text: "Stripe (Integración Futura Tarjetas)" }),
+        el("span", { text: "Activar Stripe" }),
       ]),
       el("div", { style: "grid-column:1/-1;" }, [
-        el("button", { className: "btn btn-gold btn-sm", type: "submit", text: "Guardar Configuración Pasarelas" }),
+        el("button", { className: "btn btn-gold", type: "submit", text: "Guardar" }),
       ]),
     ]);
     gwForm.addEventListener("submit", async (ev) => {
@@ -1062,6 +1056,8 @@
         json: {
           paypal_me_handle: fd.get("paypal_me_handle"),
           paypal_business_email: fd.get("paypal_business_email"),
+          mercadopago_link: fd.get("mercadopago_link"),
+          stripe_link: fd.get("stripe_link"),
           paypal_currency_note: fd.get("paypal_currency_note"),
           paypal_active: gwForm.elements.paypal_active.checked,
           mercadopago_enabled: gwForm.elements.mercadopago_enabled.checked,
@@ -1073,7 +1069,6 @@
     });
     container.appendChild(gwForm);
 
-    // 2. Bandeja de Denuncias y Strikes Manuales (Sin suspensión automática)
     container.appendChild(el("h4", { className: "card-title", text: "Bandeja de Quejas y Denuncias (Validación Manual — 3 Strikes)" }));
     const compBox = el("div", { style: "display:flex; flex-direction:column; gap:0.6rem; margin-bottom:1.2rem;" });
     if ((complaintsRes.items || []).length === 0) {
@@ -1088,35 +1083,9 @@
             ]),
             el("p", { style: "margin:0.4rem 0; color:#d4d4d8;", text: c.details }),
             el("div", { className: "row-wrap" }, [
-              el("button", {
-                className: "btn btn-sm",
-                type: "button",
-                text: "Descartar",
-                onClick: async () => {
-                  await api(`/api/admin/complaints/${c.id}/resolve`, { method: "POST", json: { status: "dismissed" } });
-                  renderActiveTab();
-                },
-              }),
-              el("button", {
-                className: "btn btn-warn btn-sm",
-                type: "button",
-                text: "+1 Strike Grave",
-                onClick: async () => {
-                  await api(`/api/admin/complaints/${c.id}/resolve`, { method: "POST", json: { status: "strike_applied", admin_notes: "Strike validado por administrador" } });
-                  toast("Strike aplicado manualmente.");
-                  renderActiveTab();
-                },
-              }),
-              el("button", {
-                className: "btn btn-danger btn-sm",
-                type: "button",
-                text: "Interruptor Maestro: Suspender Cuenta",
-                onClick: async () => {
-                  await api(`/api/admin/users/${c.user_id}/strike`, { method: "POST", json: { suspend: true, reason: c.reason } });
-                  toast("Cuenta suspendida por el Administrador Maestro.");
-                  renderActiveTab();
-                },
-              }),
+              el("button", { className: "btn btn-sm", type: "button", text: "Descartar", onClick: async () => { await api(`/api/admin/complaints/${c.id}/resolve`, { method: "POST", json: { status: "dismissed" } }); renderActiveTab(); } }),
+              el("button", { className: "btn btn-warn btn-sm", type: "button", text: "+1 Strike Grave", onClick: async () => { await api(`/api/admin/complaints/${c.id}/resolve`, { method: "POST", json: { status: "strike_applied", admin_notes: "Strike validado por administrador" } }); toast("Strike aplicado manualmente."); renderActiveTab(); } }),
+              el("button", { className: "btn btn-danger btn-sm", type: "button", text: "Suspender Cuenta", onClick: async () => { await api(`/api/admin/users/${c.user_id}/strike`, { method: "POST", json: { suspend: true, reason: c.reason } }); toast("Cuenta suspendida."); renderActiveTab(); } }),
             ]),
           ])
         );
@@ -1124,13 +1093,12 @@
     }
     container.appendChild(compBox);
 
-    // 3. Consola de Lista Negra Léxica (Filtro Síncrono Sin IA)
     container.appendChild(el("h4", { className: "card-title", text: "Lista Negra de Palabras (Filtro Síncrono Sin IA en D1)" }));
     const wordInput = el("input", { type: "text", placeholder: "Agregar palabra o grosería regional...", style: "width:260px;" });
     const addWordBtn = el("button", {
       className: "btn btn-gold btn-sm",
       type: "button",
-      text: "Agregar a lista negra",
+      text: "Agregar",
       onClick: async () => {
         if (!wordInput.value.trim()) return;
         await api("/api/admin/profanity", { method: "POST", json: { word: wordInput.value } });
@@ -1157,34 +1125,20 @@
       )
     );
 
-    // 4. Editor de Textos Legales (4 Casillas Obligatorias + Publicidad)
     const lt = STATE.summary.legal_texts || {};
     const legalForm = el("form", { className: "card", style: "background:#0a0a0d; display:flex; flex-direction:column; gap:0.7rem;" }, [
       el("h4", { className: "card-title", text: "Editor de Textos Legales (4 Casillas Obligatorias y Publicidad)" }),
-      el("label", { className: "field", text: "1) Términos de Servicio y Condiciones de Suscripción" }, [
-        el("textarea", { name: "terms_service", rows: "3", text: lt.terms_service || "" }),
-      ]),
-      el("label", { className: "field", text: "2) Política de Retención y Respaldo (Soft-Delete / 120 días)" }, [
-        el("textarea", { name: "retention_backup", rows: "3", text: lt.retention_backup || "" }),
-      ]),
-      el("label", { className: "field", text: "3) Aviso de Privacidad (LFPDPPP)" }, [
-        el("textarea", { name: "privacy_lfpdppp", rows: "3", text: lt.privacy_lfpdppp || "" }),
-      ]),
-      el("label", { className: "field", text: "4) Uso Lícito y Deslinde Total de Responsabilidad" }, [
-        el("textarea", { name: "lawful_use_disclaimer", rows: "4", text: lt.lawful_use_disclaimer || "" }),
-      ]),
-      el("label", { className: "field", text: "Términos y Condiciones de Publicidad (Anuncios 800×200)" }, [
-        el("textarea", { name: "ads_terms", rows: "2", text: lt.ads_terms || "" }),
-      ]),
+      el("label", { className: "field", text: "1) Términos de Servicio y Condiciones de Suscripción" }, [el("textarea", { name: "terms_service", rows: "3", text: lt.terms_service || "" })]),
+      el("label", { className: "field", text: "2) Política de Retención y Respaldo" }, [el("textarea", { name: "retention_backup", rows: "3", text: lt.retention_backup || "" })]),
+      el("label", { className: "field", text: "3) Aviso de Privacidad (LFPDPPP)" }, [el("textarea", { name: "privacy_lfpdppp", rows: "3", text: lt.privacy_lfpdppp || "" })]),
+      el("label", { className: "field", text: "4) Uso Lícito y Deslinde Total de Responsabilidad" }, [el("textarea", { name: "lawful_use_disclaimer", rows: "4", text: lt.lawful_use_disclaimer || "" })]),
+      el("label", { className: "field", text: "Términos y Condiciones de Publicidad" }, [el("textarea", { name: "ads_terms", rows: "2", text: lt.ads_terms || "" })]),
       el("div", {}, [el("button", { className: "btn btn-gold btn-sm", type: "submit", text: "Guardar Textos Legales" })]),
     ]);
     legalForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(legalForm);
-      await api("/api/admin/settings/content", {
-        method: "PUT",
-        json: { legal_texts: Object.fromEntries(fd.entries()) },
-      });
+      await api("/api/admin/settings/content", { method: "PUT", json: { legal_texts: Object.fromEntries(fd.entries()) } });
       toast("Textos legales actualizados en Cloudflare D1.");
       loadSummary(false);
     });

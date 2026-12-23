@@ -1,14 +1,10 @@
 export type Modality =
   | "virtual"
-  | "nfc"
   | "web"
   | "bundle_2x1_virtual"
-  | "bundle_2x1_nfc"
-  | "llavero"
-  | "llavero_renewal"
   | "courtesy_2x1";
 
-export type ProfileType = "virtual" | "nfc" | "web" | "llavero";
+export type ProfileType = "virtual" | "web";
 
 export type ThemeName =
   | "corporativo"
@@ -28,10 +24,6 @@ export interface SessionUser {
 export interface PlatformPrices {
   virtual_mxn: number;
   virtual_usd: number;
-  nfc_mxn: number;
-  nfc_usd: number;
-  llavero_mxn: number;
-  llavero_usd: number;
   web_mxn: number;
   web_usd: number;
   bundle_2x1_mxn: number;
@@ -47,8 +39,10 @@ export interface PaymentGatewayConfig {
   paypal_business_email: string;
   paypal_currency_note: string;
   mercadopago_enabled: boolean;
+  mercadopago_link: string;
   mercadopago_status: "future_ready" | "active";
   stripe_enabled: boolean;
+  stripe_link: string;
   stripe_status: "future_ready" | "active";
 }
 
