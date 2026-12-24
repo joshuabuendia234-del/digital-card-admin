@@ -489,6 +489,7 @@
       const p = STATE.summary.prices;
       const exclChk = el("input", { type: "checkbox", checked: p.promo_2x1_exclusive });
       const actChk = el("input", { type: "checkbox", checked: p.promo_2x1_active });
+      const promo5dChk = el("input", { type: "checkbox", checked: p.promo_5d_discount_20_enabled !== false });
       const untilInput = el("input", { type: "date", value: p.promo_2x1_valid_until || "2029-12-31", style: "width:165px;" });
       container.appendChild(
         el("div", { className: "card", style: "background:#0e0e13; margin-bottom:1rem;" }, [
@@ -496,6 +497,10 @@
             el("label", { className: "row-wrap" }, [actChk, el("span", { text: "Promoción 2x1 Activa" })]),
             el("label", { className: "row-wrap" }, [exclChk, el("span", { text: "Exclusividad Paquete 2x1" })]),
             el("label", { className: "row-wrap" }, [el("span", { text: "Vigente hasta:" }), untilInput]),
+            el("label", { className: "row-wrap", style: "color:#f8e28c;" }, [
+              promo5dChk,
+              el("span", { text: "Promoción 20% descuento 2x1 (Primeros 5 días de prueba gratuita de 40 días)" }),
+            ]),
             el("button", {
               className: "btn btn-gold btn-sm",
               type: "button",
@@ -507,9 +512,10 @@
                     promo_2x1_active: actChk.checked,
                     promo_2x1_exclusive: exclChk.checked,
                     promo_2x1_valid_until: untilInput.value,
+                    promo_5d_discount_20_enabled: promo5dChk.checked,
                   },
                 });
-                toast("Reglas de Paquete Integral 2x1 actualizadas.");
+                toast("Reglas de Paquete Integral 2x1 y promoción 20% (5 días) actualizadas.");
                 loadSummary(false);
               },
             }),

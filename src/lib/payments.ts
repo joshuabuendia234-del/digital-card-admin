@@ -11,6 +11,7 @@ export const DEFAULT_PRICES: PlatformPrices = {
   promo_2x1_exclusive: true,
   promo_2x1_active: true,
   promo_2x1_valid_until: "2029-12-31",
+  promo_5d_discount_20_enabled: true,
 };
 
 // Ocultas por defecto en portada y flujo de cliente hasta que el administrador las configure y active explícitamente

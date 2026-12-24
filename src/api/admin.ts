@@ -216,6 +216,9 @@ export async function handleAdminApi(
         promo_2x1_exclusive: Boolean(body.promo_2x1_exclusive ?? current.promo_2x1_exclusive),
         promo_2x1_active: Boolean(body.promo_2x1_active ?? current.promo_2x1_active),
         promo_2x1_valid_until: sanitizePlainText(body.promo_2x1_valid_until || current.promo_2x1_valid_until, 20),
+        promo_5d_discount_20_enabled: Boolean(
+          body.promo_5d_discount_20_enabled ?? current.promo_5d_discount_20_enabled
+        ),
       };
       await env.digital
         .prepare(
